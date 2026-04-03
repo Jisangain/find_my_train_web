@@ -3,7 +3,8 @@ import json
 import time
 import urllib.request
 import urllib.error
-from flask import Flask, render_template, request, jsonify
+import gzip
+from flask import Flask, render_template, request, jsonify, make_response
 
 app = Flask(__name__)
 
@@ -17,13 +18,53 @@ except Exception as e:
     print(f"Error loading data.json: {e}")
     local_data = {}
 
-CACHE_TTL = 20
+CACHE_TTL = 10
 train_cache = {}
 
 @app.route('/')
 def index():
     trains = local_data.get('train_names', {})
     return render_template('index.html', trains=trains)
+
+@app.route('/api/data.json')
+def get_data_json():
+    json_data = json.dumps(local_data)
+    accept_encoding = request.headers.get('Accept-Encoding', '')
+    
+    if 'gzip' in accept_encoding.lower():
+        compressed_data = gzip.compress(json_data.encode('utf-8'))
+        response = make_response(compressed_data)
+        response.headers['Content-Encoding'] = 'gzip'
+        response.headers['Content-Length'] = len(compressed_data)
+    else:
+        response = make_response(json_data)
+        
+    response.headers['Content-Type'] = 'application/json'
+    response.headers['Cache-Control'] = 'public, max-age=86400'
+    return response
+
+active_trains_cache = {
+    "fetch_time": 0,
+    "data": None
+}
+
+@app.route('/api/activetrains')
+def get_active_trains():
+    current_time = time.time()
+    if active_trains_cache['data'] and (current_time - active_trains_cache['fetch_time'] <= CACHE_TTL):
+        return jsonify(active_trains_cache['data'])
+    
+    api_url = "https://findmytrain.freeddns.org/activetrains"
+    try:
+        req = urllib.request.Request(api_url, headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req) as response:
+            api_data = json.loads(response.read().decode())
+            active_trains_cache['fetch_time'] = current_time
+            active_trains_cache['data'] = api_data
+            return jsonify(api_data)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 
 @app.route('/api/train/<train_id>')
 def get_train(train_id):
