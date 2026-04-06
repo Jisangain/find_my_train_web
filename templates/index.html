@@ -61,14 +61,21 @@
             box-sizing: border-box;
         }
 
+        .search-field {
+            flex: 1;
+            position: relative;
+        }
+
         .search-container input {
             flex: 1;
+            width: 100%;
             padding: 15px 25px;
             border-radius: 30px;
             border: 2px solid rgba(255, 255, 255, 0.1);
             background: rgba(0, 0, 0, 0.2);
             color: white;
             font-size: 1.1rem;
+            box-sizing: border-box;
             outline: none;
             backdrop-filter: blur(10px);
             transition: all 0.3s ease;
@@ -95,6 +102,71 @@
         .search-container button:hover {
             transform: translateY(-2px);
             box-shadow: 0 6px 20px rgba(236, 72, 153, 0.6);
+        }
+
+        .search-suggestions {
+            position: absolute;
+            top: calc(100% + 10px);
+            left: 0;
+            right: 0;
+            display: none;
+            flex-direction: column;
+            gap: 8px;
+            padding: 10px;
+            border-radius: 22px;
+            background: rgba(15, 23, 42, 0.95);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 18px 45px rgba(0, 0, 0, 0.35);
+            backdrop-filter: blur(16px);
+            z-index: 40;
+            max-height: 320px;
+            overflow-y: auto;
+        }
+
+        .search-suggestion {
+            display: block;
+            width: 100%;
+            text-align: left;
+            padding: 14px 16px;
+            border-radius: 18px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid transparent;
+            color: inherit;
+            font: inherit;
+            cursor: pointer;
+            transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+        }
+
+        .search-suggestion:hover,
+        .search-suggestion.active {
+            background: rgba(99, 102, 241, 0.16);
+            border-color: rgba(99, 102, 241, 0.35);
+            transform: translateY(-1px);
+        }
+
+        .search-suggestion-title {
+            font-size: 0.98rem;
+            font-weight: 700;
+            color: var(--text-primary);
+        }
+
+        .search-suggestion-meta {
+            margin-top: 4px;
+            font-size: 0.84rem;
+            color: var(--text-secondary);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .search-suggestion-direction {
+            color: #cbd5e1;
+        }
+
+        .search-suggestion-empty {
+            padding: 14px 16px;
+            color: var(--text-secondary);
+            font-size: 0.95rem;
         }
 
         .dashboard {
@@ -423,6 +495,10 @@
                 flex-direction: column;
             }
 
+            .search-suggestions {
+                max-height: 260px;
+            }
+
             .card {
                 min-width: 100%;
                 padding: 15px;
@@ -523,16 +599,11 @@
         <h1>Find My Train: Bangladesh</h1>
         <p class="seo-text">Search Your train by name or train no</p>
         <div class="search-container">
-            <input type="text" id="trainId" list="trainList"
-                placeholder="Search Train Name or ID (e.g., UPAKUL EXPRESS)"
-                onkeypress="if(event.key === 'Enter') searchTrain()" onfocus="this.select()" onclick="this.select()">
-            <datalist id="trainList">
-                {% if trains %}
-                {% for tid, name in trains.items() %}
-                <option value="{{ name }}"></option>
-                {% endfor %}
-                {% endif %}
-            </datalist>
+            <div class="search-field">
+                <input type="text" id="trainId" placeholder="Search Train Name or ID (e.g., UPAKUL EXPRESS)"
+                    autocomplete="off" onfocus="this.select()" onclick="this.select()">
+                <div class="search-suggestions" id="searchSuggestions"></div>
+            </div>
             <button onclick="searchTrain()">Locate Train</button>
         </div>
         <div class="promo-banner">
@@ -594,6 +665,221 @@
     </footer>
 
     <script>
+        const trainCatalog = {{ trains|tojson }};
+        let searchIndex = [];
+        let visibleSuggestions = [];
+        let highlightedSuggestionIndex = -1;
+        let selectedTrainId = null;
+
+        function getBaseTrainName(name) {
+            return (name || '').replace(/\s*\(\d+\)\s*$/, '').trim();
+        }
+
+        function buildSearchIndex() {
+            searchIndex = Object.entries(trainCatalog).map(([id, name]) => ({
+                id,
+                name,
+                baseName: getBaseTrainName(name),
+                direction: ''
+            }));
+        }
+
+        function hydrateSearchDirections() {
+            if (!routeData || !routeData.tid_to_stations) return;
+
+            searchIndex = searchIndex.map((entry) => {
+                const route = routeData.tid_to_stations[entry.id];
+                if (!route || route.length === 0) return entry;
+
+                const origin = route[0]?.[0];
+                const destination = route[route.length - 1]?.[0];
+                return {
+                    ...entry,
+                    direction: origin && destination ? `${origin} -> ${destination}` : ''
+                };
+            });
+        }
+
+        function clearSelectedTrain() {
+            selectedTrainId = null;
+            const input = document.getElementById('trainId');
+            if (input) {
+                delete input.dataset.selectedTrainId;
+            }
+        }
+
+        function hideSearchSuggestions() {
+            const suggestionBox = document.getElementById('searchSuggestions');
+            suggestionBox.style.display = 'none';
+            suggestionBox.innerHTML = '';
+            visibleSuggestions = [];
+            highlightedSuggestionIndex = -1;
+        }
+
+        function scoreSuggestion(entry, query) {
+            const lowerName = entry.name.toLowerCase();
+            const lowerBase = entry.baseName.toLowerCase();
+
+            if (entry.id === query) return 0;
+            if (lowerName === query) return 1;
+            if (lowerBase === query) return 2;
+            if (lowerName.startsWith(query)) return 3;
+            if (lowerBase.startsWith(query)) return 4;
+            if (lowerName.includes(query)) return 5;
+            return 6;
+        }
+
+        function findMatchingTrains(query) {
+            const normalizedQuery = query.trim().toLowerCase();
+            if (!normalizedQuery) return [];
+
+            return searchIndex
+                .filter((entry) =>
+                    entry.id.includes(normalizedQuery) ||
+                    entry.name.toLowerCase().includes(normalizedQuery) ||
+                    entry.baseName.toLowerCase().includes(normalizedQuery)
+                )
+                .sort((a, b) => {
+                    const scoreDiff = scoreSuggestion(a, normalizedQuery) - scoreSuggestion(b, normalizedQuery);
+                    if (scoreDiff !== 0) return scoreDiff;
+                    return a.name.localeCompare(b.name);
+                })
+                .slice(0, 6);
+        }
+
+        function updateActiveSuggestion() {
+            const suggestionEls = document.querySelectorAll('.search-suggestion');
+            suggestionEls.forEach((el, index) => {
+                el.classList.toggle('active', index === highlightedSuggestionIndex);
+            });
+        }
+
+        function selectSuggestion(entry) {
+            const input = document.getElementById('trainId');
+            selectedTrainId = entry.id;
+            input.value = entry.name;
+            input.dataset.selectedTrainId = entry.id;
+            hideSearchSuggestions();
+        }
+
+        function renderSearchSuggestions(query) {
+            const suggestionBox = document.getElementById('searchSuggestions');
+            const normalizedQuery = query.trim();
+
+            if (!normalizedQuery) {
+                hideSearchSuggestions();
+                return;
+            }
+
+            visibleSuggestions = findMatchingTrains(normalizedQuery);
+
+            if (visibleSuggestions.length === 0) {
+                highlightedSuggestionIndex = -1;
+                suggestionBox.innerHTML = '<div class="search-suggestion-empty">No matching train found.</div>';
+                suggestionBox.style.display = 'flex';
+                return;
+            }
+
+            highlightedSuggestionIndex = -1;
+            suggestionBox.innerHTML = '';
+
+            visibleSuggestions.forEach((entry, index) => {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'search-suggestion';
+                item.innerHTML = `
+                    <div class="search-suggestion-title">${entry.baseName}</div>
+                    <div class="search-suggestion-meta">
+                        <span>Train ${entry.id}</span>
+                        ${entry.direction ? `<span class="search-suggestion-direction">${entry.direction}</span>` : ''}
+                    </div>
+                `;
+                item.addEventListener('mousedown', (event) => {
+                    event.preventDefault();
+                    selectSuggestion(entry);
+                });
+                suggestionBox.appendChild(item);
+            });
+
+            suggestionBox.style.display = 'flex';
+        }
+
+        function resolveTrainId(rawValue) {
+            const input = document.getElementById('trainId');
+            const value = rawValue.trim();
+            if (!value) return '';
+
+            if (selectedTrainId && input.dataset.selectedTrainId) {
+                return input.dataset.selectedTrainId;
+            }
+
+            if (/^\d+$/.test(value)) {
+                return value;
+            }
+
+            const labelMatch = value.match(/\((\d+)\)$/);
+            if (labelMatch) {
+                return labelMatch[1];
+            }
+
+            const exactNameMatch = searchIndex.find((entry) => entry.name.toLowerCase() === value.toLowerCase());
+            if (exactNameMatch) {
+                selectSuggestion(exactNameMatch);
+                return exactNameMatch.id;
+            }
+
+            const exactBaseMatches = searchIndex.filter((entry) => entry.baseName.toLowerCase() === value.toLowerCase());
+            if (exactBaseMatches.length === 1) {
+                selectSuggestion(exactBaseMatches[0]);
+                return exactBaseMatches[0].id;
+            }
+
+            const partialMatches = findMatchingTrains(value);
+            if (partialMatches.length === 1) {
+                selectSuggestion(partialMatches[0]);
+                return partialMatches[0].id;
+            }
+
+            if (partialMatches.length > 1) {
+                renderSearchSuggestions(value);
+                throw new Error('Choose your train from the list so direction and number match.');
+            }
+
+            return value;
+        }
+
+        function handleTrainInputKeydown(event) {
+            const suggestionsVisible = visibleSuggestions.length > 0 &&
+                document.getElementById('searchSuggestions').style.display !== 'none';
+
+            if (event.key === 'ArrowDown' && suggestionsVisible) {
+                event.preventDefault();
+                highlightedSuggestionIndex = (highlightedSuggestionIndex + 1) % visibleSuggestions.length;
+                updateActiveSuggestion();
+                return;
+            }
+
+            if (event.key === 'ArrowUp' && suggestionsVisible) {
+                event.preventDefault();
+                highlightedSuggestionIndex = (highlightedSuggestionIndex - 1 + visibleSuggestions.length) % visibleSuggestions.length;
+                updateActiveSuggestion();
+                return;
+            }
+
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                if (suggestionsVisible && highlightedSuggestionIndex >= 0) {
+                    selectSuggestion(visibleSuggestions[highlightedSuggestionIndex]);
+                }
+                searchTrain();
+                return;
+            }
+
+            if (event.key === 'Escape') {
+                hideSearchSuggestions();
+            }
+        }
+
         function parseTime(t) {
             if (!t || t === '--:--') return 0;
             const parts = t.split(':');
@@ -614,29 +900,17 @@
         }
 
         async function searchTrain() {
-            let id = document.getElementById('trainId').value.trim();
+            const input = document.getElementById('trainId');
+            let id = input.value.trim();
             if (!id) return;
-
-            // Extract ID if they typed "Name (ID)"
-            const match = id.match(/\((\d+)\)$/);
-            if (match) {
-                id = match[1];
-            } else if (isNaN(id)) {
-                // Find ID from datalist if they didn't include the (ID) part somehow
-                const options = document.getElementById('trainList').options;
-                for (let opt of options) {
-                    if (opt.value.toLowerCase().includes(id.toLowerCase())) {
-                        const m = opt.value.match(/\((\d+)\)$/);
-                        if (m) { id = m[1]; break; }
-                    }
-                }
-            }
 
             document.getElementById('loader').style.display = 'block';
             document.getElementById('error-msg').style.display = 'none';
             document.getElementById('dashboard').style.display = 'none';
+            hideSearchSuggestions();
 
             try {
+                id = resolveTrainId(id);
                 const res = await fetch(`/api/train/${id}`);
                 const data = await res.json();
 
@@ -652,6 +926,9 @@
                     data.status = { is_live: false, position: 0, timestamp: 0 };
                 }
 
+                input.value = data.name;
+                input.dataset.selectedTrainId = data.id;
+                selectedTrainId = data.id;
                 renderDashboard(data);
 
             } catch (err) {
@@ -839,6 +1116,11 @@
                 const res = await fetch('/api/data.json', { headers: { 'Accept-Encoding': 'gzip' } });
                 if (res.ok) {
                     routeData = await res.json();
+                    hydrateSearchDirections();
+                    const currentQuery = document.getElementById('trainId').value;
+                    if (currentQuery.trim()) {
+                        renderSearchSuggestions(currentQuery);
+                    }
                     pollActiveTrains();
                     setInterval(pollActiveTrains, 10000);
                 }
@@ -969,6 +1251,26 @@
         }
 
         document.addEventListener('DOMContentLoaded', () => {
+            buildSearchIndex();
+
+            const input = document.getElementById('trainId');
+            input.addEventListener('input', (event) => {
+                clearSelectedTrain();
+                renderSearchSuggestions(event.target.value);
+            });
+            input.addEventListener('keydown', handleTrainInputKeydown);
+            input.addEventListener('focus', (event) => {
+                event.target.select();
+                renderSearchSuggestions(event.target.value);
+            });
+
+            document.addEventListener('click', (event) => {
+                const searchField = document.querySelector('.search-field');
+                if (!searchField.contains(event.target)) {
+                    hideSearchSuggestions();
+                }
+            });
+
             initMap();
             fetchInitialData();
         });
