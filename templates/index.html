@@ -664,8 +664,11 @@
             share any personal data, nor do we use any third-party trackers.</p>
     </footer>
 
+    <script id="train-catalog-data" type="application/json">
+        {{ trains|tojson }}
+    </script>
     <script>
-        const trainCatalog = {{ trains|tojson }};
+        const trainCatalog = JSON.parse(document.getElementById('train-catalog-data').textContent);
         let searchIndex = [];
         let visibleSuggestions = [];
         let highlightedSuggestionIndex = -1;
