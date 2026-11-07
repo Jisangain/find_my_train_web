@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_macros.html" import crumbs as breadcrumbs, faq, official, map_box with context %}
+{% block head %}
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+{% endblock %}
+{% block content %}
+<div class="wrap">
+  {{ breadcrumbs(crumbs) }}
+  <header class="page-head">
+    <h1>{{ a.short }} to {{ b.short }} trains</h1>
+    <p class="lede">{{ rows|length }} direct train{{ '' if rows|length == 1 else 's' }} from {{ a.name }} to {{ b.name }}.
+      {% if rows|length > 1 %}The fastest takes {{ fmt_duration(fastest.duration) }}.{% else %}The journey takes {{ fmt_duration(fastest.duration) }}.{% endif %}</p>
+    <dl class="facts facts-inline">
+      <div><dt>First train</dt><dd>{{ earliest.from.clock }}</dd></div>
+      <div><dt>Last train</dt><dd>{{ latest.from.clock }}</dd></div>
+      <div><dt>Fastest</dt><dd>{{ fmt_duration(fastest.duration) }}</dd></div>
+    </dl>
+  </header>
+
+  <div class="split">
+    <div class="split-a">
+      <section aria-labelledby="list-h">
+        <h2 id="list-h">Trains from {{ a.short }} to {{ b.short }}</h2>
+        <table class="board">
+          <caption class="sr">Trains from {{ a.name }} to {{ b.name }}</caption>
+          <thead><tr><th scope="col">Departs</th><th scope="col">Train</th><th scope="col">Arrives</th><th scope="col" class="hide-s">Journey</th><th scope="col" class="hide-s">Off day</th></tr></thead>
+          <tbody>
+          {% for r in rows %}
+          <tr>
+            <td class="t">{{ r.from.clock }}</td>
+            <th scope="row"><a href="{{ train_path(r.train) }}">{{ r.train.label }}</a>{% if r is sameas fastest and rows|length > 1 %}<small>Fastest</small>{% endif %}</th>
+            <td class="t">{{ r.to.clock }}</td>
+            <td class="hide-s">{{ fmt_duration(r.duration) }}</td>
+            <td class="hide-s">{{ r.train.off|join(', ') or 'None' }}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% if reverse %}<p class="more"><a href="{{ route_path(b, a) }}">{{ b.short }} to {{ a.short }}: {{ reverse|length }} train{{ '' if reverse|length == 1 else 's' }}</a></p>{% endif %}
+      </section>
+    </div>
+    <div class="split-map">
+      <div class="side-sticky">{{ map_box('route', 'data-trains="' ~ rows|map(attribute='train.id')|join(',') ~ '" data-from="' ~ a.slug ~ '" data-to="' ~ b.slug ~ '"', 'Map of trains from ' ~ a.name ~ ' to ' ~ b.name) }}</div>
+    </div>
+    <div class="split-b"></div>
+  </div>
+
+  {{ faq(faqs) }}
+  {{ official('your trip from ' ~ a.short ~ ' to ' ~ b.short) }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/static/js/embed.js?v={{ R.data_hash }}"></script>
+{% endblock %}

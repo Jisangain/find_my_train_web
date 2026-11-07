@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{ title }}</title>
+  <meta name="description" content="{{ description }}">
+  <meta name="robots" content="{{ robots }}{% if robots.startswith('index') %},max-image-preview:large,max-snippet:-1{% endif %}">
+  <link rel="canonical" href="{{ canonical }}">
+  <meta name="google-site-verification" content="OdHQzyW9jimrS9bvqsuAzuQ8KB0cWTjJyOhIvSPxv0Y">
+  <meta name="theme-color" content="#15201B">
+  <meta name="application-name" content="{{ SITE_NAME }}">
+  <meta name="geo.region" content="BD">
+
+  <meta property="og:site_name" content="{{ SITE_NAME }}">
+  <meta property="og:type" content="{{ og_type }}">
+  <meta property="og:title" content="{{ title }}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:url" content="{{ canonical }}">
+  <meta property="og:image" content="{{ og_image }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_GB">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ title }}">
+  <meta name="twitter:description" content="{{ description }}">
+  <meta name="twitter:image" content="{{ og_image }}">
+
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/site.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
+  <link rel="stylesheet" href="/static/css/site.css?v={{ R.data_hash }}">
+  {% block head %}{% endblock %}
+  {% for block in jsonld %}<script type="application/ld+json">{{ block|tojson }}</script>
+  {% endfor %}
+</head>
+<body class="{% block body_class %}{% endblock %}">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <a class="brand" href="/" aria-label="{{ SITE_NAME }} home">
+    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0C6B49"/><path d="M9.5 7h13A2.5 2.5 0 0 1 25 9.5V22H7V9.5A2.5 2.5 0 0 1 9.5 7z" fill="#EEF2EC"/><rect x="10" y="10" width="12" height="6.5" rx="1.2" fill="#15201B"/><rect x="12.5" y="4.5" width="7" height="2.5" rx="1" fill="#D93A2F"/><circle cx="11.2" cy="19.4" r="1.6" fill="#F4B01C"/><circle cx="20.8" cy="19.4" r="1.6" fill="#F4B01C"/><path d="M10 25.5l-2.2 3M22 25.5l2.2 3" stroke="#EEF2EC" stroke-width="2" stroke-linecap="round"/></svg>
+    <span class="brand-text"><b>Find My Train</b><small>Bangladesh</small></span>
+  </a>
+  <nav class="nav" aria-label="Main">
+    <a href="/" {% if active_nav == 'live' %}aria-current="page"{% endif %}>Live map</a>
+    <a href="/trains" {% if active_nav == 'trains' %}aria-current="page"{% endif %}>Trains</a>
+    <a href="/stations" {% if active_nav == 'stations' %}aria-current="page"{% endif %}>Stations</a>
+    <a href="/routes" {% if active_nav == 'routes' %}aria-current="page"{% endif %}>Routes</a>
+    <a href="/about" {% if active_nav == 'about' %}aria-current="page"{% endif %}>About</a>
+  </nav>
+  <form class="topsearch" action="/search" method="get" role="search" data-suggest>
+    <label class="sr" for="q-top">Search trains and stations</label>
+    <input id="q-top" name="q" type="search" placeholder="Train name, number or station" autocomplete="off"
+           role="combobox" aria-expanded="false" aria-controls="q-top-list" aria-autocomplete="list" value="{{ q or '' }}">
+    <ul class="suggest" id="q-top-list" role="listbox" hidden></ul>
+  </form>
+</header>
+
+<main id="main">
+{% block content %}{% endblock %}
+</main>
+
+<footer class="foot">
+  <div class="foot-grid">
+    <section>
+      <h2>Browse</h2>
+      <ul>
+        <li><a href="/">Live train map</a></li>
+        <li><a href="/trains">All trains</a></li>
+        <li><a href="/stations">All stations</a></li>
+        <li><a href="/routes">Routes between stations</a></li>
+        <li><a href="/about">About this site</a></li>
+      </ul>
+    </section>
+    <section>
+      <h2>Popular trains</h2>
+      <ul>
+        {% for t in R.featured[:7] %}
+        <li><a href="{{ train_path(t) }}">{{ t.label }}</a></li>
+        {% endfor %}
+      </ul>
+    </section>
+    <section>
+      <h2>Busy stations</h2>
+      <ul>
+        {% for s in R.hubs[:7] %}<li><a href="{{ station_path(s) }}">{{ s.name }}</a></li>{% endfor %}
+      </ul>
+    </section>
+    <section>
+      <h2>Official Bangladesh Railway</h2>
+      <ul>
+        <li><a href="{{ OFFICIAL_ETICKET }}" rel="noopener" target="_blank">E-ticket booking</a></li>
+        <li><a href="{{ OFFICIAL_SITE }}" rel="noopener" target="_blank">railway.gov.bd</a></li>
+        <li><a href="{{ APP_URL }}" rel="noopener" target="_blank">Android app on Google Play</a></li>
+      </ul>
+    </section>
+  </div>
+  <p class="foot-note">&copy; {{ year }} Find My Train Bangladesh, an independent project and not run by Bangladesh Railway. Timetables can change, so check the official site before you travel.</p>
+  <p class="foot-note">No accounts and no analytics or ad trackers. Fonts and map tiles load from third-party servers.</p>
+</footer>
+
+<script type="module" src="/static/js/search.js?v={{ R.data_hash }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

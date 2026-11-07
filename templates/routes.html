@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_macros.html" import crumbs as breadcrumbs, trip_form, station_list with context %}
+{% block content %}
+<div class="wrap">
+  {{ breadcrumbs(crumbs) }}
+  <header class="page-head">
+    <h1>Trains between two stations</h1>
+    <p class="lede">Choose where you start and where you are going. You get every direct train with times and journey length.</p>
+    {% if message %}<p class="notice" role="alert">{{ message }}</p>{% endif %}
+    {{ trip_form('routes') }}
+    {{ station_list() }}
+  </header>
+
+  {% for hub, dests in hubs %}
+  <section class="band tight" aria-labelledby="hub-{{ hub.slug }}">
+    <h2 id="hub-{{ hub.slug }}">From {{ hub.short }}</h2>
+    <ul class="route-list">
+      {% for o, n in dests %}<li><a href="{{ route_path(hub, o) }}">{{ hub.short }} to {{ o.short }}</a><span>{{ n }} train{{ '' if n == 1 else 's' }}</span></li>{% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+
+  <section class="band tight" aria-labelledby="all-h">
+    <h2 id="all-h">Routes with the most trains</h2>
+    <ul class="route-list cols-2">
+      {% for a, b, n in popular %}<li><a href="{{ route_path(a, b) }}">{{ a.short }} to {{ b.short }}</a><span>{{ n }} trains</span></li>{% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

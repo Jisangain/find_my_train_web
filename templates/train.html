@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "_macros.html" import crumbs as breadcrumbs, days, faq, official, map_box, ticket_link with context %}
+{% block head %}
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+{% endblock %}
+{% block body_class %}is-train{% endblock %}
+{% block content %}
+<div class="wrap">
+  {{ breadcrumbs(crumbs) }}
+  <div class="split">
+    <div class="split-a">
+      <article class="ticket" id="ticket" data-train="{{ t.id }}">
+        <div class="ticket-main">
+          <p class="ticket-no" aria-hidden="true">{{ t.number }}</p>
+          <div>
+            <h1>{{ t.name }} <span class="sr">train</span><span class="num">({{ t.number }})</span></h1>
+            <p class="ticket-route"><span>{{ t.origin.name }}</span> <svg class="to" viewBox="0 0 24 8" aria-label="to" role="img"><path d="M0 4h21M17 1l4 3-4 3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> <span>{{ t.dest.name }}</span></p>
+          </div>
+        </div>
+        <div class="ticket-rest">
+        <dl class="facts">
+          <div><dt>Departs</dt><dd>{{ t.depart.clock }}</dd></div>
+          <div><dt>Arrives</dt><dd>{{ t.arrive.clock }}</dd></div>
+          <div><dt>Journey</dt><dd>{{ fmt_duration(t.duration) }}</dd></div>
+          <div><dt>Stops</dt><dd>{{ t.stops|length }}</dd></div>
+        </dl>
+        <div class="ticket-foot">
+          {{ days(t) }}
+          <p class="runs-today" id="runsToday" hidden></p>
+        </div>
+        </div>
+      </article>
+
+      <section class="status" id="status" aria-live="polite" aria-label="Live status">
+        <div class="status-pill" data-role="pill" data-state="loading"><i></i><span>Checking live position</span></div>
+        <div class="status-grid">
+          <div><span class="k">Delay</span><b data-role="delay">&ndash;</b></div>
+          <div><span class="k">Next stop</span><b data-role="next">&ndash;</b></div>
+          <div><span class="k">Last seen</span><b data-role="seen">&ndash;</b></div>
+        </div>
+      </section>
+
+    </div>
+
+    <div class="split-map">
+      <div class="side-sticky">
+        {{ map_box('train', 'data-train="' ~ t.id ~ '"', 'Live map for ' ~ t.label) }}
+        <div class="hud hud-embedded" id="hud" hidden>
+          <div class="hud-group" role="group" aria-label="Camera">
+            <button type="button" class="chip" data-cam="front" aria-pressed="true">Front</button>
+            <button type="button" class="chip" data-cam="chase" aria-pressed="false">Chase</button>
+            <button type="button" class="chip" data-cam="side" aria-pressed="false">Side</button>
+            <button type="button" class="chip" data-cam="aerial" aria-pressed="false">Aerial</button>
+          </div>
+          <button type="button" class="chip" id="hudFollow" aria-pressed="true">Follow</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="split-b">
+      <section class="band tight" aria-labelledby="tt-h">
+        <h2 id="tt-h">{{ t.label }} timetable</h2>
+        <table class="timetable" id="timetable">
+          <caption class="sr">Scheduled stops for {{ t.label }}</caption>
+          <thead><tr><th scope="col">Station</th><th scope="col">Time</th><th scope="col" class="eta-col">Expected</th></tr></thead>
+          <tbody>
+          {% for s in t.stops %}
+          <tr data-i="{{ s.i }}">
+            <th scope="row"><a href="{{ station_path(s.station) }}">{{ s.station.name }}</a>
+              {% if loop.first %}<small>Starts here</small>{% elif loop.last %}<small>Ends here</small>{% endif %}</th>
+            <td>{{ s.clock }}</td>
+            <td class="eta"></td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </section>
+    </div>
+
+  </div>
+
+  <section class="band prose" aria-labelledby="about-h">
+    <h2 id="about-h">About {{ t.label }}</h2>
+    <p>{{ summary }}</p>
+    <p>{{ t.name }} is a {{ t.kind }} operated by Bangladesh Railway. The times above are scheduled times; the live status shows how far the train is from them when a passenger on board shares a position.</p>
+    {% if ret %}<p>The train going the other way is <a href="{{ train_path(ret) }}">{{ ret.label }}</a> ({{ ret.origin.short }} to {{ ret.dest.short }}, {{ ret.depart.clock }}).</p>{% endif %}
+  </section>
+
+  {% if others %}
+  <section class="band" aria-labelledby="oth-h">
+    <h2 id="oth-h">Other trains from {{ t.origin.short }} to {{ t.dest.short }}</h2>
+    <div class="stub-grid">{% for o in others %}{{ ticket_link(o) }}{% endfor %}</div>
+    <p class="more"><a href="{{ route_path(t.origin, t.dest) }}">All trains from {{ t.origin.short }} to {{ t.dest.short }}</a></p>
+  </section>
+  {% endif %}
+
+  {{ faq(faqs) }}
+  {{ official(t.label) }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/static/js/train-page.js?v={{ R.data_hash }}"></script>
+{% endblock %}

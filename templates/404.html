@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="wrap">
+  <header class="page-head">
+    <h1>This stop is not on the line</h1>
+    <p class="lede">The page you asked for does not exist. Search for a train or station, or start from a busy station below.</p>
+  </header>
+  <ul class="chips">{% for s in hubs %}<li><a href="{{ station_path(s) }}">{{ s.name }} <span>{{ s.train_count }}</span></a></li>{% endfor %}</ul>
+  <p class="more"><a href="/">Back to the live map</a></p>
+</div>
+{% endblock %}

@@ -1,0 +1,70 @@
+{% macro crumbs(items) %}
+{% if items and items|length > 1 %}
+<nav class="crumbs" aria-label="Breadcrumb">
+  <ol>{% for name, path in items %}<li>{% if not loop.last %}<a href="{{ path }}">{{ name }}</a>{% else %}<span aria-current="page">{{ name }}</span>{% endif %}</li>{% endfor %}</ol>
+</nav>
+{% endif %}
+{% endmacro %}
+
+{% macro days(train) %}
+<ul class="days" aria-label="Weekly running days" data-off="{{ train.off|join(',') }}">
+  {% for d in DAY_ORDER %}
+  <li data-day="{{ d }}" class="{{ 'off' if d in train.off else 'on' }}">{{ d }}<span class="sr">{{ ', off day' if d in train.off else ', runs' }}</span></li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro ticket_link(t) %}
+<a class="stub" href="{{ train_path(t) }}">
+  <span class="stub-no">{{ t.number }}</span>
+  <span class="stub-body">
+    <b>{{ t.name }}</b>
+    <span>{{ t.origin.short }} to {{ t.dest.short }}</span>
+    <span class="stub-times">{{ t.depart.clock }} to {{ t.arrive.clock }}</span>
+  </span>
+</a>
+{% endmacro %}
+
+{% macro faq(items) %}
+{% if items %}
+<section class="faq" aria-labelledby="faq-h">
+  <h2 id="faq-h">Questions people ask</h2>
+  {% for q, a in items %}
+  <details {% if loop.first %}open{% endif %}><summary>{{ q }}</summary><p>{{ a }}</p></details>
+  {% endfor %}
+</section>
+{% endif %}
+{% endmacro %}
+
+{% macro official(label='this trip') %}
+<aside class="official">
+  <h2>Book on the official site</h2>
+  <p>This website tracks trains but does not sell tickets. Buy tickets for {{ label }} from Bangladesh Railway directly.</p>
+  <p class="official-links">
+    <a class="btn btn-solid" href="{{ OFFICIAL_ETICKET }}" target="_blank" rel="noopener">Bangladesh Railway e-ticket</a>
+    <a class="btn" href="{{ OFFICIAL_SITE }}" target="_blank" rel="noopener">railway.gov.bd</a>
+  </p>
+</aside>
+{% endmacro %}
+
+{% macro trip_form(id='trip') %}
+<form class="trip" action="/route" method="get">
+  <label for="{{ id }}-from">From</label>
+  <input id="{{ id }}-from" name="from" list="stationList" required autocomplete="off" placeholder="Dhaka" spellcheck="false">
+  <label for="{{ id }}-to">To</label>
+  <input id="{{ id }}-to" name="to" list="stationList" required autocomplete="off" placeholder="Chattogram" spellcheck="false">
+  <button class="btn btn-solid" type="submit">Show trains</button>
+</form>
+{% endmacro %}
+
+{% macro station_list() %}
+<datalist id="stationList">
+  {% for s in R.stations.values() if s.train_count %}<option value="{{ s.name }}">{% endfor %}
+</datalist>
+{% endmacro %}
+
+{% macro map_box(mode, attrs='', label='Live train map') %}
+<div class="mapbox" id="map" data-mode="{{ mode }}" data-network="{{ network_url }}" {{ attrs|safe }} role="region" aria-label="{{ label }}">
+  <div class="map-poster"><p>Loading map&hellip;</p><noscript><p>Turn on JavaScript to see the live map. The timetable on this page works without it.</p></noscript></div>
+</div>
+{% endmacro %}

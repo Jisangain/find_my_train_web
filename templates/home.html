@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% from "_macros.html" import faq, official, trip_form, station_list, map_box, ticket_link with context %}
+{% block head %}
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+{% endblock %}
+{% block body_class %}is-home{% endblock %}
+{% block content %}
+<section class="stage" id="stage" aria-label="Live train map">
+  {{ map_box('home') }}
+
+  <aside class="dock" id="dock" data-state="open" data-view="list">
+    <button class="dock-handle" type="button" aria-label="Expand or collapse panel" aria-expanded="true"><span></span></button>
+
+    <div class="dock-list" id="dockList">
+      <h1>Track any Bangladesh Railway train live</h1>
+      <form class="dock-search" action="/search" method="get" role="search" data-suggest data-pick="select">
+        <label class="sr" for="q-dock">Train name, number or station</label>
+        <input id="q-dock" name="q" type="search" placeholder="Try Upakul Express or 712" autocomplete="off"
+               role="combobox" aria-expanded="false" aria-controls="q-dock-list" aria-autocomplete="list">
+        <ul class="suggest" id="q-dock-list" role="listbox" hidden></ul>
+      </form>
+
+      <div class="tabs" role="tablist" aria-label="Panel">
+        <button role="tab" id="tab-live" aria-selected="true" aria-controls="pane-live" type="button">Live now <span class="count" id="liveCount"></span></button>
+        <button role="tab" id="tab-trip" aria-selected="false" aria-controls="pane-trip" type="button" tabindex="-1">Plan a trip</button>
+      </div>
+
+      <div role="tabpanel" id="pane-live" aria-labelledby="tab-live" class="pane">
+        <ul class="live-list" id="liveList">
+          {% for t in featured %}<li><a href="{{ train_path(t) }}"><b>{{ t.number }}</b><span>{{ t.name }}<small>{{ t.origin.short }} to {{ t.dest.short }}</small></span></a></li>{% endfor %}
+        </ul>
+        <p class="hint" id="liveHint">Showing popular trains. Live positions appear here as soon as they load.</p>
+      </div>
+      <div role="tabpanel" id="pane-trip" aria-labelledby="tab-trip" class="pane" hidden>
+        {{ trip_form('dock') }}
+        {{ station_list() }}
+        <p class="hint">Pick two stations to see every train between them, with times and journey length.</p>
+      </div>
+    </div>
+
+    <div class="dock-detail" id="dockDetail" hidden></div>
+  </aside>
+
+  <div class="hud" id="hud" hidden>
+    <button class="btn hud-btn" type="button" id="hudBack">All trains</button>
+    <div class="hud-group" role="group" aria-label="Camera">
+      <button type="button" class="chip" data-cam="front" aria-pressed="true">Front</button>
+      <button type="button" class="chip" data-cam="chase" aria-pressed="false">Chase</button>
+      <button type="button" class="chip" data-cam="side" aria-pressed="false">Side</button>
+      <button type="button" class="chip" data-cam="aerial" aria-pressed="false">Aerial</button>
+    </div>
+    <button type="button" class="chip" id="hudFollow" aria-pressed="true">Follow</button>
+  </div>
+</section>
+
+<div class="wrap">
+  <section class="band" aria-labelledby="pop-h">
+    <h2 id="pop-h">Popular trains</h2>
+    <p class="lede">Open a train for its live position, every stop and its weekly off day.</p>
+    <div class="stub-grid">{% for t in featured %}{{ ticket_link(t) }}{% endfor %}</div>
+    <p class="more"><a href="/trains">See all {{ R.trains|length }} trains</a></p>
+  </section>
+
+  <section class="band" aria-labelledby="route-h">
+    <h2 id="route-h">Popular routes</h2>
+    <p class="lede">Every direct train between two stations, sorted by departure time.</p>
+    <ul class="route-list">
+      {% for a, b, n in routes %}<li><a href="{{ route_path(a, b) }}">{{ a.short }} to {{ b.short }}</a><span>{{ n }} trains</span></li>{% endfor %}
+    </ul>
+    <p class="more"><a href="/routes">Plan any route</a></p>
+  </section>
+
+  <section class="band" aria-labelledby="stn-h">
+    <h2 id="stn-h">Busiest stations</h2>
+    <ul class="chips">
+      {% for s in hubs %}<li><a href="{{ station_path(s) }}">{{ s.name }} <span>{{ s.train_count }}</span></a></li>{% endfor %}
+    </ul>
+    <p class="more"><a href="/stations">Browse all stations</a></p>
+  </section>
+
+  <section class="band prose" aria-labelledby="how-h">
+    <h2 id="how-h">How the live positions work</h2>
+    <p>Passengers on board share their phone location through the Find My Train Android app. We match each position to the train&rsquo;s route, work out how far it is between stations, and compare the time with the timetable to show whether it is early, on time or late.</p>
+    <p>A train only shows up while someone on board is sharing. When the signal is old, the map keeps the last known position and says how long ago it was seen. Positions are placed along the real railway lines on the map, but they are estimates, not signalling data.</p>
+    <p><a href="/about">Read more about the data and its limits</a>.</p>
+  </section>
+
+  {{ faq(faqs) }}
+  {{ official('your journey') }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" defer></script>
+<script type="module" src="/static/js/home.js?v={{ R.data_hash }}"></script>
+{% endblock %}

@@ -1,0 +1,218 @@
+// A stylised Bangladesh Railway intercity train as a MapLibre custom layer (three.js).
+// Model units are metres; the layer scales everything up so the train reads at street zoom.
+import * as THREE from 'https://unpkg.com/three@0.170.0/build/three.module.js';
+
+const RAD = Math.PI / 180;
+const W = 3.2;            // body width
+const FLOOR = 1.1;        // underframe height above rail
+const ROOF = 4.1;         // coach roof height
+const COACH_LEN = 22;
+const GAP = 0.6;
+const LOCO_LEN = 19;
+
+const C = {
+  green: 0x0c6b49, deep: 0x08503a, cream: 0xe9eee6, red: 0xd93a2f, dark: 0x1b2420,
+  roof: 0xaab5ae, amber: 0xf4b01c, glass: 0x1f3a4a, steel: 0x2b3430,
+};
+
+const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
+const glow = (color) => new THREE.MeshBasicMaterial({ color });
+
+function box(w, h, d, material, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  m.position.set(x, y, z);
+  return m;
+}
+
+function coachTexture() {
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 160;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0C6B49'; g.fillRect(0, 0, 1024, 160);
+  g.fillStyle = '#08503A'; g.fillRect(0, 0, 1024, 22);
+  g.fillStyle = '#E9EEE6'; g.fillRect(0, 30, 1024, 70);
+  for (let x = 30; x < 990; x += 86) {
+    const grad = g.createLinearGradient(0, 40, 0, 92);
+    grad.addColorStop(0, '#24475a'); grad.addColorStop(0.55, '#3f6a7e'); grad.addColorStop(1, '#f4d98a');
+    g.fillStyle = grad; g.fillRect(x, 40, 62, 52);
+  }
+  g.fillStyle = '#F4B01C'; g.fillRect(0, 108, 1024, 8);
+  g.fillStyle = '#D93A2F'; g.fillRect(0, 118, 1024, 10);
+  g.fillStyle = '#08503A'; g.fillRect(0, 138, 1024, 22);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function glowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 256;
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 256, 0, 0);
+  grad.addColorStop(0, 'rgba(255,236,170,0.5)');
+  grad.addColorStop(1, 'rgba(255,236,170,0)');
+  g.fillStyle = grad;
+  g.beginPath(); g.moveTo(26, 256); g.lineTo(38, 256); g.lineTo(64, 0); g.lineTo(0, 0); g.closePath(); g.fill();
+  return new THREE.CanvasTexture(c);
+}
+
+function wheels(group, zs, halfTrack = 1.2, radius = 0.55) {
+  const geo = new THREE.CylinderGeometry(radius, radius, 0.22, 14);
+  geo.rotateZ(Math.PI / 2);
+  const m = mat(C.steel);
+  for (const z of zs) for (const s of [-1, 1]) {
+    const w = new THREE.Mesh(geo, m);
+    w.position.set(s * halfTrack, radius, z);
+    group.add(w);
+  }
+}
+
+function bogie(group, z, axles) {
+  group.add(box(2.5, 0.45, axles.length > 2 ? 4.6 : 3.2, mat(C.dark), 0, 0.85, z));
+  wheels(group, axles.map((a) => z + a));
+}
+
+function buildLoco(material) {
+  const g = new THREE.Group();
+  const s = new THREE.Shape();
+  s.moveTo(-LOCO_LEN, FLOOR); s.lineTo(0, FLOOR); s.lineTo(0, 3.5); s.lineTo(-9, 3.5);
+  s.lineTo(-9, 4.9); s.lineTo(-15.5, 4.9); s.lineTo(-15.5, 3.5); s.lineTo(-LOCO_LEN, 3.5); s.closePath();
+  const geo = new THREE.ExtrudeGeometry(s, { depth: W, bevelEnabled: false });
+  geo.translate(0, 0, -W / 2);
+  geo.rotateY(Math.PI / 2); // shape x -> -z (front is z = 0), extrusion -> x
+  g.add(new THREE.Mesh(geo, material));
+
+  const cream = mat(C.cream), red = mat(C.red), glass = glow(0x9ec9dc);
+  g.add(box(W + 0.12, 0.8, 0.7, red, 0, 1.55, 0.1));                   // pilot
+  g.add(box(W + 0.05, 0.28, 9, cream, 0, 2.5, 4.5));                    // hood stripe (front)
+  for (const sx of [-1, 1]) {
+    g.add(box(0.05, 0.3, 17.5, cream, sx * (W / 2 + 0.01), 2.4, 9.6));  // side stripe
+    g.add(box(0.05, 0.28, 17.5, mat(C.amber), sx * (W / 2 + 0.01), 2.05, 9.6));
+    g.add(box(0.07, 0.8, 1.7, glass, sx * (W / 2 + 0.01), 4.25, 10.6)); // cab side windows
+    g.add(box(0.07, 0.8, 1.7, glass, sx * (W / 2 + 0.01), 4.25, 13.6));
+  }
+  g.add(box(W - 0.5, 0.95, 0.07, glass, 0, 4.2, 8.96));                 // windscreen
+  g.add(box(W - 0.2, 0.2, 0.1, red, 0, 3.62, 0.04));                    // nose cap
+  g.add(box(0.9, 0.7, 0.45, glow(0xfff1b8), 0, 3.85, 0.1));             // headlight
+  for (const sx of [-1, 1]) g.add(box(0.45, 0.45, 0.2, glow(0xffd479), sx * 1.15, 2.7, -0.05));
+  g.add(box(1.8, 0.5, 3.4, mat(C.dark), 0, 3.75, 16.9));                // radiator housing
+  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.9, 10), mat(C.dark));
+  stack.position.set(0, 3.95, 5.6); g.add(stack);
+  g.add(box(W - 0.4, 0.14, 6, mat(C.roof), 0, 4.97, 12.25));            // cab roof
+
+  bogie(g, 4.6, [-1.7, 0, 1.7]);
+  bogie(g, 14.4, [-1.7, 0, 1.7]);
+  return g;
+}
+
+function buildCoach(sideMat, roofMat, endMat, underMat) {
+  const g = new THREE.Group();
+  const h = ROOF - FLOOR;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(W, h, COACH_LEN), [sideMat, sideMat, roofMat, underMat, endMat, endMat]);
+  body.position.y = FLOOR + h / 2;
+  g.add(body);
+  g.add(box(W - 0.6, 0.3, 4, mat(C.roof), 0, ROOF + 0.15, -5));        // roof equipment
+  g.add(box(W - 0.6, 0.3, 4, mat(C.roof), 0, ROOF + 0.15, 5));
+  bogie(g, -7.2, [-0.9, 0.9]);
+  bogie(g, 7.2, [-0.9, 0.9]);
+  return g;
+}
+
+export function buildTrain(coaches = 7) {
+  const train = new THREE.Group();
+  const loco = buildLoco(mat(C.green));
+  train.add(loco);
+
+  const tex = coachTexture();
+  const side = new THREE.MeshLambertMaterial({ map: tex, emissive: 0x2a2a2a, emissiveMap: tex });
+  const roofMat = mat(C.deep);
+  const endMat = mat(C.dark);
+  const under = mat(C.dark);
+  const gangway = mat(C.dark);
+
+  let z = LOCO_LEN + GAP;
+  for (let i = 0; i < coaches; i++) {
+    const coach = buildCoach(side, roofMat, endMat, under);
+    coach.position.z = z + COACH_LEN / 2;
+    train.add(coach);
+    train.add(box(W - 0.7, ROOF - FLOOR - 0.4, GAP + 0.3, gangway, 0, (FLOOR + ROOF) / 2, z - GAP / 2 + (i === 0 ? 0 : 0)));
+    z += COACH_LEN + GAP;
+  }
+  const length = z;
+
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(W * 1.5, length + 4),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }));
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.set(0, 0.04, length / 2);
+  train.add(shadow);
+
+  const beam = new THREE.Mesh(
+    new THREE.PlaneGeometry(14, 60),
+    new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  beam.rotation.x = -Math.PI / 2;
+  beam.position.set(0, 0.12, -30);
+  train.add(beam);
+
+  train.userData.length = length;
+  return train;
+}
+
+/** MapLibre custom layer that draws the train at a lng/lat with a compass heading. */
+export class TrainLayer {
+  constructor({ scale = 3, cross = 2.5, minZoom = 11 } = {}) {
+    this.id = 'train3d';
+    this.type = 'custom';
+    this.renderingMode = '3d';
+    this.scale = scale;
+    this.cross = cross;
+    this.minZoom = minZoom;
+    this.pose = { lng: 90.4, lat: 23.8, bearing: 0 };
+    this.visible = true;
+  }
+
+  get lengthMeters() { return this.train.userData.length * this.scale; }
+
+  onAdd(map, gl) {
+    this.map = map;
+    this.camera = new THREE.Camera();
+    this.scene = new THREE.Scene();
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a9a90, 1.25));
+    const sun = new THREE.DirectionalLight(0xfff4dc, 1.7);
+    sun.position.set(-0.6, 1, 0.5);
+    this.scene.add(sun);
+    this.train = buildTrain();
+    this.train.scale.set(this.cross, this.cross, 1);
+    this.root = new THREE.Group();
+    this.root.add(this.train);
+    this.scene.add(this.root);
+    this.rotX = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+    this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
+    this.renderer.autoClear = false;
+  }
+
+  setPose(pose) {
+    this.pose = pose;
+    this.map?.triggerRepaint();
+  }
+
+  render(_gl, matrix) {
+    if (!this.visible || this.map.getZoom() < this.minZoom) return;
+    const { lng, lat, bearing } = this.pose;
+    const mc = maplibregl.MercatorCoordinate.fromLngLat([lng, lat], 0);
+    const s = mc.meterInMercatorCoordinateUnits() * this.scale;
+    this.root.rotation.y = -bearing * RAD;
+    const l = new THREE.Matrix4()
+      .makeTranslation(mc.x, mc.y, mc.z)
+      .scale(new THREE.Vector3(s, -s, s))
+      .multiply(this.rotX);
+    this.camera.projectionMatrix = new THREE.Matrix4().fromArray(matrix).multiply(l);
+    this.renderer.resetState();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  onRemove() {
+    this.renderer?.dispose();
+  }
+}

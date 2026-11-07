@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import crumbs as breadcrumbs, faq, official, map_box with context %}
+{% block head %}
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+{% endblock %}
+{% block content %}
+<div class="wrap">
+  {{ breadcrumbs(crumbs) }}
+  <header class="page-head">
+    <h1>{{ st.name }} railway station</h1>
+    <p class="lede">{{ st.train_count }} train{{ '' if st.train_count == 1 else 's' }} call here, from {{ rows[0][1].clock }} to {{ rows[-1][1].clock }}.
+      {% if st.aka %}Also searched as {{ st.aka[:3]|join(', ') }}.{% endif %}</p>
+  </header>
+
+  <div class="split">
+    <div class="split-a">
+      <section aria-labelledby="sched-h">
+        <h2 id="sched-h">Trains at {{ st.short }}</h2>
+        <table class="board">
+          <caption class="sr">Trains calling at {{ st.name }}, in time order</caption>
+          <thead><tr><th scope="col">Time</th><th scope="col">Train</th><th scope="col" class="hide-s">Route</th><th scope="col" class="hide-s">Off day</th></tr></thead>
+          <tbody>
+          {% for t, s in rows %}
+          <tr>
+            <td class="t">{{ s.clock }}</td>
+            <th scope="row"><a href="{{ train_path(t) }}">{{ t.label }}</a>
+              {% if s.i == 0 %}<small>Starts here</small>{% elif s.i == t.stops|length - 1 %}<small>Ends here</small>{% endif %}</th>
+            <td class="hide-s">{{ t.origin.short }} to {{ t.dest.short }}</td>
+            <td class="hide-s">{{ t.off|join(', ') or 'None' }}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </section>
+    </div>
+    <div class="split-map">
+      <div class="side-sticky">{{ map_box('station', 'data-station="' ~ st.slug ~ '"', 'Map of ' ~ st.name) }}</div>
+    </div>
+    <div class="split-b">
+      {% if related %}
+      <section class="band tight" aria-labelledby="dest-h">
+        <h2 id="dest-h">Trains from {{ st.short }} to</h2>
+        <ul class="route-list">
+          {% for o, n in related %}<li><a href="{{ route_path(st, o) }}">{{ o.name }}</a><span>{{ n }} train{{ '' if n == 1 else 's' }}</span></li>{% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+    </div>
+  </div>
+
+  {{ faq(faqs) }}
+  {{ official('trains from ' ~ st.short) }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/static/js/embed.js?v={{ R.data_hash }}"></script>
+{% endblock %}

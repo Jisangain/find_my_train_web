@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "_macros.html" import crumbs as breadcrumbs with context %}
+{% block content %}
+<div class="wrap">
+  {{ breadcrumbs(crumbs) }}
+  <header class="page-head">
+    <h1>Bangladesh Railway stations</h1>
+    <p class="lede">{{ count }} stations. Open one to see every train that stops there.</p>
+    <nav class="az" aria-label="Jump to letter">{% for letter in groups %}<a href="#l-{{ letter }}">{{ letter }}</a>{% endfor %}</nav>
+  </header>
+  {% for letter, items in groups.items() %}
+  <section class="band tight" id="l-{{ letter }}" aria-labelledby="h-{{ letter }}">
+    <h2 id="h-{{ letter }}">{{ letter }}</h2>
+    <ul class="cols">
+      {% for s in items %}<li><a href="{{ station_path(s) }}">{{ s.name }}</a><span>{{ s.train_count }}</span></li>{% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

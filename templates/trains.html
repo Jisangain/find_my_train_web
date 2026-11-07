@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "_macros.html" import crumbs as breadcrumbs, ticket_link with context %}
+{% block content %}
+<div class="wrap">
+  {{ breadcrumbs(crumbs) }}
+  <header class="page-head">
+    <h1>All Bangladesh Railway trains</h1>
+    <p class="lede">{{ trains|length }} trains, listed by name. Each page has a live position, the full stop list and the weekly off day.</p>
+  </header>
+  <div class="stub-grid">{% for t in trains %}{{ ticket_link(t) }}{% endfor %}</div>
+</div>
+{% endblock %}

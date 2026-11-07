@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="wrap">
+  <header class="page-head">
+    <h1>{% if q %}Results for &ldquo;{{ q }}&rdquo;{% else %}Search trains and stations{% endif %}</h1>
+  </header>
+  {% if q and not trains and not stations %}
+    <p class="notice">Nothing matches &ldquo;{{ q }}&rdquo;. Try a train number such as 712, or part of a name such as Upakul.</p>
+  {% endif %}
+  {% if trains %}
+  <section class="band tight"><h2>Trains</h2>
+    <ul class="route-list">{% for t in trains %}<li><a href="{{ train_path(t) }}">{{ t.label }}</a><span>{{ t.origin.short }} to {{ t.dest.short }}</span></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {% if stations %}
+  <section class="band tight"><h2>Stations</h2>
+    <ul class="route-list">{% for s in stations %}<li><a href="{{ station_path(s) }}">{{ s.name }}</a><span>{{ s.train_count }} trains</span></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_macros.html" import crumbs as breadcrumbs, official with context %}
+{% block content %}
+<div class="wrap prose-page">
+  {{ breadcrumbs(crumbs) }}
+  <header class="page-head">
+    <h1>About Find My Train Bangladesh</h1>
+    <p class="lede">An independent live tracker for Bangladesh Railway trains.</p>
+  </header>
+  <section class="band prose tight">
+    <h2>Where the positions come from</h2>
+    <p>Passengers who use the Find My Train Android app can share their location from on board. Each shared position is matched to the train&rsquo;s route and turned into a point between two stations. That is why a train only appears while someone on board is sharing.</p>
+    <p>On the map, trains are drawn along the railway lines from OpenStreetMap. Because the underlying position is a fraction between two stations, the exact spot on the track is an estimate, usually within a few hundred metres to a couple of kilometres.</p>
+    <h2>Where the timetable comes from</h2>
+    <p>Schedules, stops and weekly off days come from the data bundled with the app (revision {{ R.revision }}). Bangladesh Railway can change times, add special trains or cancel services, especially around Eid and public holidays. Always confirm on the official site before you travel.</p>
+    <h2>What delay means</h2>
+    <p>The delay shown on a train page compares the time of the latest position with the scheduled time at that point on the route. Under five minutes counts as on time. The figure is an estimate, not an official announcement.</p>
+    <h2>Not affiliated with Bangladesh Railway</h2>
+    <p>This website is not run, endorsed or operated by Bangladesh Railway, and it does not sell tickets. Use these official sites:</p>
+    <ul>
+      <li><a href="{{ OFFICIAL_ETICKET }}" target="_blank" rel="noopener">Bangladesh Railway e-ticket service</a> to buy tickets</li>
+      <li><a href="{{ OFFICIAL_SITE }}" target="_blank" rel="noopener">railway.gov.bd</a> for notices and official information</li>
+      <li><a href="{{ APP_URL }}" target="_blank" rel="noopener">Find My Train on Google Play</a> to share your position and get alerts on the go</li>
+    </ul>
+    <h2>Privacy</h2>
+    <p>This website has no accounts and does not use analytics or advertising trackers. Your browser loads fonts from Google Fonts, map tiles from OpenFreeMap and map code from unpkg, so those services can see a normal web request.</p>
+  </section>
+  {{ official('your journey') }}
+</div>
+{% endblock %}
