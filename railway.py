@@ -7,6 +7,7 @@ URL slugs, per-train stop lists with running times, station pages, route pairs
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 from collections import defaultdict
@@ -48,14 +49,22 @@ def slugify(text):
 
 
 def to_minutes(hhmm):
-    if hhmm == -1 or hhmm is None:
-        return 24 * 60  # treat as end of day / terminal
+    """Minutes after midnight, or None when the stop has no scheduled time (-1)."""
+    if not isinstance(hhmm, str):
+        return None
     h, m = hhmm.split(":")
     return int(h) * 60 + int(m)
 
 
+def haversine(a, b):
+    """Metres between two (lat, lon) pairs."""
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 6371000 * 2 * math.asin(math.sqrt(h))
+
+
 def fmt12(hhmm):
-    if hhmm == -1 or hhmm is None:
+    if not isinstance(hhmm, str):
         return "—"
     h, m = hhmm.split(":")
     h = int(h)
@@ -116,7 +125,7 @@ class Railway:
         self.updated_ts = int(os.path.getmtime(path))
         self.data_hash = hashlib.sha1(
             json.dumps(
-                [raw["sid_to_sloc"], raw["tid_to_stations"], raw["train_names"]],
+                [raw["sid_to_sloc"], raw.get("xsid_to_sloc", {}), raw["tid_to_stations"], raw["train_names"]],
                 sort_keys=True,
             ).encode()
         ).hexdigest()[:10]
@@ -147,6 +156,15 @@ class Railway:
             self.station_by_slug[slug] = st
 
     # ---- trains -------------------------------------------------------
+    # data.json lists every place a train passes. The second field says what it is:
+    #   1  a stoppage: the train stands here, it has a timetable time and gets a position index
+    #   0  a station the train runs through without stopping (kept only to show the way)
+    #  -1  a bend/lane marker that is not a station (coordinates in xsid_to_sloc)
+    # Live positions are fractional stoppage indexes: 0.5 is halfway from the first stop to the second.
+    def _coords(self, raw, sid):
+        loc = raw["sid_to_sloc"].get(sid) or raw.get("xsid_to_sloc", {}).get(sid)
+        return (loc[0], loc[1]) if loc else None
+
     def _build_trains(self, raw):
         self.trains = {}
         self.train_by_slug = {}
@@ -156,23 +174,69 @@ class Railway:
                 continue
             name, number = _train_title(label)
             number = number or tid
-            stops, offset, prev = [], 0, None
-            for sid, _day, hhmm in route:
-                if sid not in self.stations:
+
+            # Walk the full list once, keeping stops and the in-between path points together.
+            entries = []
+            for sid, kind, hhmm in route:
+                xy = self._coords(raw, sid)
+                if xy is None or (kind == 1 and sid not in self.stations):
                     continue
-                mins = to_minutes(hhmm)
-                if prev is not None and mins < prev:
-                    offset += 1440  # passed midnight
-                prev = mins
-                st = self.stations[sid]
-                stops.append({
-                    "sid": sid, "station": st, "time": hhmm, "clock": fmt12(hhmm),
-                    "mod": mins, "abs": mins + offset,
-                })
-            if len(stops) < 2:
+                entries.append({"sid": sid, "kind": 1 if kind == 1 else (-1 if kind == -1 else 0),
+                                "lat": xy[0], "lon": xy[1], "hhmm": hhmm})
+            stop_at = [i for i, e in enumerate(entries) if e["kind"] == 1]
+            if len(stop_at) < 2:
                 continue
-            for i, s in enumerate(stops):
-                s["i"] = i
+
+            # Position of every path point: stop index plus its share of the distance to the next stop.
+            for n, a in enumerate(stop_at[:-1]):
+                b = stop_at[n + 1]
+                legs = [haversine((entries[i]["lat"], entries[i]["lon"]), (entries[i + 1]["lat"], entries[i + 1]["lon"]))
+                        for i in range(a, b)]
+                total, run = sum(legs), 0.0
+                for k, i in enumerate(range(a, b)):
+                    entries[i]["pos"] = n + (run / total if total else 0.0)
+                    run += legs[k]
+            entries[stop_at[-1]]["pos"] = float(len(stop_at) - 1)
+            for i in range(0, stop_at[0]):
+                entries[i]["pos"] = 0.0
+            for i in range(stop_at[-1] + 1, len(entries)):
+                entries[i]["pos"] = float(len(stop_at) - 1)
+
+            # Timetable: stops only. A stop with no printed time borrows a time midway between its neighbours.
+            offset, prev, absmins = 0, None, []
+            for i in stop_at:
+                mins = to_minutes(entries[i]["hhmm"])
+                if mins is not None:
+                    if prev is not None and mins < prev:
+                        offset += 1440  # passed midnight
+                    prev = mins
+                    absmins.append(mins + offset)
+                else:
+                    absmins.append(None)
+            timed = [k for k, v in enumerate(absmins) if v is not None]
+            if len(timed) < 2:
+                continue
+            for k, v in enumerate(absmins):
+                if v is None:
+                    lo = max((t for t in timed if t < k), default=timed[0])
+                    hi = min((t for t in timed if t > k), default=timed[-1])
+                    if lo == hi:
+                        absmins[k] = absmins[lo]
+                    else:
+                        absmins[k] = round(absmins[lo] + (absmins[hi] - absmins[lo]) * (k - lo) / (hi - lo))
+
+            stops = []
+            for k, i in enumerate(stop_at):
+                e = entries[i]
+                st = self.stations[e["sid"]]
+                approx = to_minutes(e["hhmm"]) is None
+                mod = absmins[k] % 1440
+                hh = f"{mod // 60:02d}:{mod % 60:02d}"
+                stops.append({
+                    "sid": e["sid"], "station": st, "time": hh, "clock": "—" if approx else fmt12(hh),
+                    "approx": approx, "mod": mod, "abs": absmins[k], "i": k,
+                })
+
             off = raw.get("offday", {}).get(tid, [])
             slug = f"{slugify(name)}-{number}"
             train = {
@@ -182,6 +246,8 @@ class Railway:
                 "depart": stops[0], "arrive": stops[-1],
                 "duration": stops[-1]["abs"] - stops[0]["abs"],
                 "off": off, "run_days": [d for d in DAY_ORDER if d not in off],
+                "path": entries,
+                "passes": sum(1 for e in entries if e["kind"] == 0),
             }
             self.trains[tid] = train
             self.train_by_slug[slug] = train
@@ -289,20 +355,31 @@ class Railway:
         return {"trains": trains, "stations": stations}
 
     def network(self):
-        """Compact graph for the live map: stations by index, routes as [stationIdx, minuteOfDay]."""
+        """Compact graph for the live map.
+
+        nodes: every place with coordinates, [lat, lon, name, slug|null]; stations first, bend markers last.
+        trains[id].r: timetable stops as [node, minuteOfDay]
+        trains[id].w: the whole way as [node, position, kind] where position is the stop index (fractional,
+                      distance-weighted between stops) and kind is 1 stop, 0 passes without stopping, -1 bend.
+        """
         order = list(self.stations)
         idx = {sid: i for i, sid in enumerate(order)}
+        nodes = [
+            [round(self.stations[s]["lat"], 5), round(self.stations[s]["lon"], 5),
+             self.stations[s]["name"], self.stations[s]["slug"]]
+            for s in order
+        ]
+        for sid, loc in self.raw.get("xsid_to_sloc", {}).items():
+            idx[sid] = len(nodes)
+            nodes.append([round(loc[0], 5), round(loc[1], 5), "", None])
         return {
             "v": self.data_hash,
-            "stations": [
-                [round(self.stations[s]["lat"], 5), round(self.stations[s]["lon"], 5),
-                 self.stations[s]["name"], self.stations[s]["slug"]]
-                for s in order
-            ],
+            "stations": nodes,
             "trains": {
                 t["id"]: {
                     "n": t["label"], "s": t["slug"], "o": t["off"],
                     "r": [[idx[s["sid"]], s["mod"]] for s in t["stops"]],
+                    "w": [[idx[e["sid"]], round(e["pos"], 4), e["kind"]] for e in t["path"]],
                 }
                 for t in self.trains.values()
             },

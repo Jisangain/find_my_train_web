@@ -272,7 +272,8 @@ p { margin: 0 0 1em; }
 .timetable tr { border-bottom: 1px solid var(--line); }
 .timetable td { font-stretch: 85%; font-weight: 700; font-size: 1.05rem; white-space: nowrap; }
 .timetable td.eta { color: var(--steel); }
-.timetable td.eta.late { color: var(--red); }
+.pass-note { margin: 10px 0 0; font-size: .85rem; color: var(--steel); }
+.timetable td.eta.late { color: var(--red); } .timetable td.eta.early { color: var(--sky); }
 .timetable .eta-col, .timetable td.eta { display: none; }
 .timetable.has-live .eta-col, .timetable.has-live td.eta { display: table-cell; }
 .pip { position: absolute; left: 4px; top: var(--fill); width: 18px; height: 18px; margin-top: -9px; z-index: 2; border-radius: 4px; background: var(--amber); border: 2px solid var(--ink); transform: rotate(45deg) scale(.8); }

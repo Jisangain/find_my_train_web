@@ -123,6 +123,7 @@ export function buildTrain(coaches = 7) {
   const train = new THREE.Group();
   const loco = buildLoco(mat(C.green));
   train.add(loco);
+  const cars = [loco];   // the parts that shake on their own while the train runs
 
   const tex = coachTexture();
   const side = new THREE.MeshLambertMaterial({ map: tex, emissive: 0x2a2a2a, emissiveMap: tex });
@@ -136,6 +137,7 @@ export function buildTrain(coaches = 7) {
     const coach = buildCoach(side, roofMat, endMat, under);
     coach.position.z = z + COACH_LEN / 2;
     train.add(coach);
+    cars.push(coach);
     train.add(box(W - 0.7, ROOF - FLOOR - 0.4, GAP + 0.3, gangway, 0, (FLOOR + ROOF) / 2, z - GAP / 2 + (i === 0 ? 0 : 0)));
     z += COACH_LEN + GAP;
   }
@@ -156,6 +158,7 @@ export function buildTrain(coaches = 7) {
   train.add(beam);
 
   train.userData.length = length;
+  train.userData.cars = cars;
   return train;
 }
 
@@ -170,6 +173,31 @@ export class TrainLayer {
     this.minZoom = minZoom;
     this.pose = { lng: 90.4, lat: 23.8, bearing: 0 };
     this.visible = true;
+    this.speed = 0;        // m/s, set by the map; drives the shake
+    this.shakeLevel = 0;   // eased 0..1 so the shake builds up and dies down instead of switching
+    this.lastFrame = 0;
+    this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  setSpeed(v) { this.speed = v; }
+
+  /** Rumble and sway: the engine hums, every car rocks, and each one clacks over the rail joints in turn. */
+  shake(t, dt) {
+    const target = Math.min(1, this.speed / 6);
+    this.shakeLevel += (target - this.shakeLevel) * Math.min(1, dt * 2.5);
+    const k = this.shakeLevel * (this.calm ? 0.25 : 1);
+    const idle = this.calm ? 0.03 : 0.12;      // a stopped diesel still idles
+    this.train.userData.cars.forEach((car, i) => {
+      const engine = i === 0;
+      const amp = engine ? Math.max(k, idle * (1 - this.shakeLevel)) : k;
+      const ph = i * 1.9;
+      const clack = Math.exp(-((t * 1.7 + i * 0.13) % 1) * 9);   // brief jolt, rippling down the train
+      const rumble = engine ? Math.sin(t * 61) * 0.035 + Math.sin(t * 47 + 1) * 0.02 : Math.sin(t * 33 + ph) * 0.012;
+      car.position.y = amp * (0.07 * (Math.sin(t * 17 + ph) * 0.6 + Math.sin(t * 29 + ph * 1.7) * 0.4) + rumble + 0.05 * clack);
+      car.position.x = amp * (0.06 * Math.sin(t * 11 + ph * 2.3) + (engine ? Math.sin(t * 53) * 0.03 : 0));
+      car.rotation.z = amp * (0.014 * Math.sin(t * 9 + ph * 1.3) + 0.006 * clack * (i % 2 ? 1 : -1));
+      car.rotation.x = amp * 0.005 * Math.sin(t * 14 + ph);
+    });
   }
 
   get lengthMeters() { return this.train.userData.length * this.scale; }
@@ -199,6 +227,9 @@ export class TrainLayer {
 
   render(_gl, matrix) {
     if (!this.visible || this.map.getZoom() < this.minZoom) return;
+    const now = performance.now() / 1000;
+    this.shake(now, Math.min(0.1, now - (this.lastFrame || now)));
+    this.lastFrame = now;
     const { lng, lat, bearing } = this.pose;
     const mc = maplibregl.MercatorCoordinate.fromLngLat([lng, lat], 0);
     const s = mc.meterInMercatorCoordinateUnits() * this.scale;

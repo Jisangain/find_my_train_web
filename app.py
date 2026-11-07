@@ -118,6 +118,8 @@ def station_from_text(text):
     if not text:
         return None
     for st in railway.stations.values():
+        if not st["train_count"]:
+            continue  # stations trains only run through have no page
         names = [st["name"].lower(), st["short"].lower(), st["slug"], st["sid"].lower()]
         names += [a.lower() for a in st["aka"]]
         if text in names:
@@ -516,6 +518,40 @@ def _fetch_upstream(path):
 active_cache = {"time": 0, "data": None}
 train_cache = {}
 
+# The tracker only reports each train's latest position. Remembering the sighting before it lets the
+# browser work out a speed straight away. Memory is per process, so this is best effort.
+MIN_SAMPLE_GAP = 10  # seconds; closer samples are noise
+sightings = {}       # train id -> {"last": (timestamp, position), "prev": (timestamp, position) | None}
+
+
+def remember(train_id, status):
+    try:
+        ts, pos = int(status["timestamp"]), float(status["position"])
+    except (KeyError, TypeError, ValueError):
+        return
+    seen = sightings.get(train_id)
+    if seen is None:
+        sightings[train_id] = {"last": (ts, pos), "prev": None}
+    elif ts > seen["last"][0]:
+        if ts - seen["last"][0] >= MIN_SAMPLE_GAP or seen["prev"] is None:
+            seen["prev"] = seen["last"]
+        seen["last"] = (ts, pos)
+
+
+def clean_status(train_id, status):
+    """Only the fields the site uses; the tracker's 'unconfirmed' block is going away."""
+    if not isinstance(status, dict) or "position" not in status or "timestamp" not in status:
+        return {}
+    out = {"position": status["position"], "timestamp": status["timestamp"]}
+    for key in ("active_user", "is_live"):
+        if key in status:
+            out[key] = status[key]
+    seen = sightings.get(train_id)
+    prev = seen and seen["prev"]
+    if prev and prev[0] < status["timestamp"] and status["timestamp"] - prev[0] <= 1800:
+        out["prev"] = {"timestamp": prev[0], "position": prev[1]}
+    return out
+
 
 @app.route("/api/activetrains")
 def api_active_trains():
@@ -524,7 +560,11 @@ def api_active_trains():
         data, stale = active_cache["data"], False
     else:
         try:
-            data = _fetch_upstream("/activetrains")
+            raw = _fetch_upstream("/activetrains")
+            data = {tid: {"position": v["position"], "timestamp": v["timestamp"]}
+                    for tid, v in raw.items() if isinstance(v, dict) and "position" in v and "timestamp" in v}
+            for tid, v in data.items():
+                remember(tid, v)
             active_cache.update(time=now, data=data)
             stale = False
         except Exception as exc:  # network, JSON or upstream failure
@@ -549,12 +589,13 @@ def api_train(train_id):
     else:
         try:
             status = _fetch_upstream(f"/current/{quote(train_id)}").get(train_id, {})
+            remember(train_id, status)
             train_cache[train_id] = {"time": now, "status": status}
         except Exception as exc:
             if not hit:
                 return jsonify({"error": str(exc)}), 502
             status = hit["status"]
-    resp = jsonify({"id": train_id, "status": status, "server_time": now})
+    resp = jsonify({"id": train_id, "status": clean_status(train_id, status), "server_time": now})
     resp.headers["Cache-Control"] = "public, max-age=5, s-maxage=5"
     return resp
 

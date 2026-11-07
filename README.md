@@ -25,6 +25,8 @@ Set `SITE_URL` (for example `https://your-domain.example`) in the deployment env
 
 `data.json` holds the stations, coordinates, trains, timetables and off days. `railway.py` turns it into pages and a compact `/api/network.json` for the browser. Live positions come from the upstream tracker through `/api/activetrains` and `/api/train/<id>`, cached for 10 seconds.
 
+In `tid_to_stations` the second field is the kind of entry: `1` is a stoppage (timetable row, counted in live positions), `0` is a station the train runs through without stopping, and `-1` is a lane/bend marker that is not a station (coordinates in `xsid_to_sloc`). A live `position` is a fractional stoppage index, so 0.5 is halfway between the first two stops. The delay maths copies the Android app (`computeDelay` in `static/js/core.js`). For the selected train, `static/js/motion.js` keeps the last two sightings and moves the train at the measured speed until the next one.
+
 ## Map
 
 OpenFreeMap vector tiles (no API key) rendered with MapLibre GL. The 3D train is a three.js custom layer (`static/js/train3d.js`). When a train is selected, its estimated position is snapped to the nearest OpenStreetMap railway line in view.

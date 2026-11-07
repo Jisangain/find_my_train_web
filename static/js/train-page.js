@@ -7,7 +7,7 @@ import { LiveMap } from './live.js';
 const $ = (s, r = document) => r.querySelector(s);
 const mapEl = $('#map');
 const tid = mapEl.dataset.train;
-let net, train, status = null, live = null, mapStarted = false, flew = false;
+let net, train, status = null, live = null, mapStarted = false, flew = false, livePos = null;
 
 // Which weekday is it in Dhaka, and does this train run?
 (function today() {
@@ -22,7 +22,7 @@ let net, train, status = null, live = null, mapStarted = false, flew = false;
 })();
 
 function paint() {
-  const info = describeStatus(net, train, status);
+  const info = describeStatus(net, train, status, livePos);
   paintStatus($('#status'), info);
   paintTimetable($('#timetable'), train, info);
   return info;
@@ -58,6 +58,7 @@ async function startMap() {
   mapStarted = true;
   live = new LiveMap({
     el: mapEl, net, mode: 'train', ids: [tid], padding: () => 50,
+    onMotion: ({ pos }) => { livePos = pos; paint(); },
     onFollow: (on) => $('#hudFollow').setAttribute('aria-pressed', String(on)),
     onCamera: (name) => $('#hud').querySelectorAll('[data-cam]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cam === name))),
   });

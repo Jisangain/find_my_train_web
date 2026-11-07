@@ -74,6 +74,7 @@
           {% endfor %}
           </tbody>
         </table>
+        {% if t.passes %}<p class="pass-note">Also runs through {{ t.passes }} station{{ '' if t.passes == 1 else 's' }} without stopping. They are shown on the map but are not timetable stops.</p>{% endif %}
       </section>
     </div>
 

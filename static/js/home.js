@@ -12,7 +12,7 @@ const dockDetail = $('#dockDetail');
 const hud = $('#hud');
 const mobile = () => matchMedia('(max-width: 900px)').matches;
 
-let net, live, active = {}, selected = null, detailRoot = null;
+let net, live, active = {}, selected = null, detailRoot = null, livePos = null;
 const homeTitle = document.title;
 
 // ---- dock chrome -----------------------------------------------------------
@@ -114,7 +114,7 @@ function buildDetail(train, tid) {
 function paintDetail() {
   if (!detailRoot || !selected) return;
   const train = net.trains[selected];
-  const info = describeStatus(net, train, active[selected]);
+  const info = describeStatus(net, train, active[selected], livePos);
   paintStatus(detailRoot, info);
   paintTimetable($('.timetable', detailRoot), train, info);
 }
@@ -123,6 +123,7 @@ async function selectTrain(tid, { push = true } = {}) {
   const train = net.trains[tid];
   if (!train || !live) return;
   selected = tid;
+  livePos = null;
   let status = active[tid];
   if (!status || classify(status).state === 'none') {
     try { status = (await fetchJSON(`/api/train/${tid}`)).status; if (status) active[tid] = status; } catch { /* keep schedule only */ }
@@ -138,11 +139,23 @@ async function selectTrain(tid, { push = true } = {}) {
   if (push) history.pushState({ train: tid }, '', `/?train=${train.s}`);
   paintDetail();
   live.select(tid, active[tid]);
+  refreshSelected(tid);
+}
+
+// The single-train endpoint also returns the sighting before the latest, which gives the speed straight away.
+async function refreshSelected(tid) {
+  try {
+    const { status } = await fetchJSON(`/api/train/${tid}`);
+    if (!status || !status.timestamp || selected !== tid) return;
+    if (!active[tid] || status.timestamp >= active[tid].timestamp) active[tid] = status;
+    live.feed(tid, status);
+    paintDetail();
+  } catch { /* the regular poll will catch up */ }
 }
 
 function deselect({ push = true } = {}) {
   if (!selected) return;
-  selected = null; detailRoot = null;
+  selected = null; detailRoot = null; livePos = null;
   dockDetail.hidden = true;
   dock.dataset.view = 'list';
   $('#dockList').hidden = false;
@@ -175,6 +188,7 @@ async function boot() {
     el: mapEl, net, mode: 'home',
     padding: () => (mobile() ? { top: 20, bottom: Math.round($('#stage').clientHeight * 0.6), left: 16, right: 16 } : { top: 40, bottom: 60, left: 470, right: 50 }),
     onSelect: (tid) => selectTrain(tid),
+    onMotion: ({ tid, pos }) => { if (tid === selected) { livePos = pos; paintDetail(); } },
     onFollow: (on) => $('#hudFollow').setAttribute('aria-pressed', String(on)),
     onCamera: (name) => hud.querySelectorAll('[data-cam]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cam === name))),
   });

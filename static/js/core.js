@@ -14,7 +14,7 @@ export function loadNetwork(url) {
     net.bySlug = {};
     for (const [id, t] of Object.entries(net.trains)) { t.id = id; net.bySlug[t.s] = t; }
     net.stationBySlug = {};
-    net.stations.forEach((s, i) => { net.stationBySlug[s[3]] = i; });
+    net.stations.forEach((s, i) => { if (s[3]) net.stationBySlug[s[3]] = i; });
     return net;
   });
   return networkPromise;
@@ -54,31 +54,51 @@ export function classify(status) {
   return { state: age <= LIVE_MAX_AGE_MIN ? 'live' : 'stale', age };
 }
 
-/** Minutes late (+) or early (-) at the moment of the last position, or null. */
-export function computeDelay(train, pos, ts) {
-  const r = train.r;
-  const i = Math.max(0, Math.min(Math.floor(pos), r.length - 1));
-  const j = Math.min(i + 1, r.length - 1);
-  const frac = pos - i;
-  let expected = r[i][1];
-  if (j !== i) {
-    let next = r[j][1];
-    if (next < expected) next += 1440;
-    expected += frac * (next - expected);
-  }
-  let diff = dhakaNow(ts).minutes - expected;
-  while (diff < -720) diff += 1440;
-  while (diff > 720) diff -= 1440;
-  return Math.round(diff);
+/** Minutes of the day in Dhaka for a unix timestamp, with seconds as a fraction. */
+function dhakaMinuteOfDay(tsSec) {
+  return ((((tsSec + DHAKA_OFFSET_MIN * 60) % 86400) + 86400) % 86400) / 60;
 }
 
-/** {kind, label} where kind is ontime | late | early. */
+const mod1440 = (x) => ((x % 1440) + 1440) % 1440;
+
+/**
+ * Minutes late (+) or early (-) at the moment of the last position.
+ * Same method as the Android app: the timetable is shifted so the first departure is minute 0 (so a
+ * night run that crosses midnight stays increasing), the scheduled time at the position is found by
+ * interpolating between stops, and the difference to the clock time is wrapped to +-12 hours.
+ */
+export function computeDelay(train, pos, ts) {
+  const r = train.r;
+  if (r.length < 2) return 0;
+  const first = r[0][1];
+  const shifted = [];
+  let prev = null;
+  for (const [, m] of r) {
+    let v = mod1440(m - first);
+    if (prev !== null && v < prev) v += 1440;
+    shifted.push(v);
+    prev = v;
+  }
+  const p = Math.max(0, Math.min(pos, r.length - 1));
+  const i = Math.min(Math.floor(p), r.length - 2);
+  const expected = shifted[i] + (p - i) * (shifted[i + 1] - shifted[i]);
+  let diff = mod1440(mod1440(dhakaMinuteOfDay(ts) - first) - expected);
+  if (diff > 720) diff -= 1440;
+  return Math.sign(diff) * Math.round(Math.abs(diff));
+}
+
+function hm(minutes) {
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return h && m ? `${h}h${m}m` : h ? `${h}h` : `${m}m`;
+}
+
+/** {kind, label}: kind is ontime | late | early (within 2 minutes still reads as on time on the map). */
 export function delayInfo(diff) {
   if (diff === null || diff === undefined) return { kind: 'none', label: 'Unknown' };
-  if (Math.abs(diff) < 5) return { kind: 'ontime', label: 'On time' };
-  return diff > 0
-    ? { kind: 'late', label: `${diff} min late` }
-    : { kind: 'early', label: `${-diff} min early` };
+  if (diff === 0) return { kind: 'ontime', label: 'On time' };
+  const label = `${hm(Math.abs(diff))} ${diff > 0 ? 'late' : 'early'}`;
+  if (Math.abs(diff) <= 2) return { kind: 'ontime', label };
+  return { kind: diff > 0 ? 'late' : 'early', label };
 }
 
 // ---- geometry -------------------------------------------------------------
@@ -99,31 +119,86 @@ export function lerpAngle(from, to, t) {
   return (from + angleDelta(from, to) * t + 360) % 360;
 }
 
-/** Position on the station-to-station polyline for a fractional route index. */
-export function locate(net, train, pos) {
-  const r = train.r;
-  const last = r.length - 1;
-  const p = Math.max(0, Math.min(pos, last));
-  const i = Math.min(Math.floor(p), last);
-  const j = Math.min(i + 1, last);
-  const a = stationLngLat(net, r[i][0]);
-  const b = stationLngLat(net, r[j][0]);
-  const f = p - i;
-  let bearing;
-  if (j !== i) bearing = bearingBetween(a, b);
-  else if (i > 0) bearing = bearingBetween(stationLngLat(net, r[i - 1][0]), a);
-  else bearing = 0;
-  return { lng: a[0] + (b[0] - a[0]) * f, lat: a[1] + (b[1] - a[1]) * f, bearing };
+/**
+ * The way a train runs, as a polyline: every stop, pass-through station and bend marker, each with its
+ * stop-index position and cumulative distance in metres.
+ */
+export function geoOf(net, train) {
+  if (train.geo) return train.geo;
+  const pts = train.w.map(([node, pos, kind]) => ({ lng: net.stations[node][1], lat: net.stations[node][0], pos, kind, node }));
+  const cum = [0];
+  for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + metersBetween(pts[k - 1], pts[k]));
+  train.geo = { pts, cum, total: cum[cum.length - 1] };
+  return train.geo;
 }
 
-/** Expected clock time at each stop given the current delay (never earlier than scheduled). */
-export function expectedTimes(train, pos, delay) {
-  const lag = Math.max(0, delay || 0);
-  return train.r.map((s, idx) => (idx > pos ? { sched: s[1], expected: s[1] + lag } : null));
+function metersBetween(a, b) {
+  const kx = 111320 * Math.cos(((a.lat + b.lat) / 2) * RAD), ky = 110574;
+  return Math.hypot((b.lng - a.lng) * kx, (b.lat - a.lat) * ky);
+}
+
+/** Index k such that pts[k].pos <= p <= pts[k+1].pos (last segment for p at the very end). */
+function segmentAt(pts, p) {
+  let lo = 0, hi = pts.length - 2;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (pts[mid].pos <= p) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** Metres along the way for a stop-index position. */
+export function metersAtPos(net, train, pos) {
+  const { pts, cum } = geoOf(net, train);
+  const p = Math.max(0, Math.min(pos, train.r.length - 1));
+  const k = segmentAt(pts, p);
+  const span = pts[k + 1].pos - pts[k].pos;
+  const f = span > 0 ? Math.min(1, (p - pts[k].pos) / span) : 0;
+  return cum[k] + f * (cum[k + 1] - cum[k]);
+}
+
+/** Stop-index position for a distance along the way. */
+export function posAtMeters(net, train, m) {
+  const { pts, cum, total } = geoOf(net, train);
+  const d = Math.max(0, Math.min(m, total));
+  let lo = 0, hi = pts.length - 2;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (cum[mid] <= d) lo = mid; else hi = mid - 1;
+  }
+  const len = cum[lo + 1] - cum[lo];
+  const f = len > 0 ? (d - cum[lo]) / len : 0;
+  return pts[lo].pos + f * (pts[lo + 1].pos - pts[lo].pos);
+}
+
+/** Where on the map a stop-index position is, and which way the train faces there. */
+export function locate(net, train, pos) {
+  const { pts } = geoOf(net, train);
+  const p = Math.max(0, Math.min(pos, train.r.length - 1));
+  const k = segmentAt(pts, p);
+  const a = pts[k], b = pts[k + 1];
+  const span = b.pos - a.pos;
+  const f = span > 0 ? Math.min(1, (p - a.pos) / span) : 0;
+  // Zero-length hops carry no direction; look a little further along the way for one.
+  let from = k, to = k + 1;
+  while (to < pts.length - 1 && metersBetween(pts[from], pts[to]) < 1) to++;
+  while (from > 0 && metersBetween(pts[from], pts[to]) < 1) from--;
+  const bearing = bearingBetween([pts[from].lng, pts[from].lat], [pts[to].lng, pts[to].lat]);
+  return { lng: a.lng + (b.lng - a.lng) * f, lat: a.lat + (b.lat - a.lat) * f, bearing };
+}
+
+/** The route as two lines split at a position: what has been run and what is left. */
+export function splitRoute(net, train, pos) {
+  const { pts } = geoOf(net, train);
+  const here = locate(net, train, pos);
+  const point = [here.lng, here.lat];
+  const k = segmentAt(pts, Math.max(0, Math.min(pos, train.r.length - 1)));
+  const all = pts.map((q) => [q.lng, q.lat]);
+  return { done: [...all.slice(0, k + 1), point], todo: [point, ...all.slice(k + 1)] };
 }
 
 export function routeLine(net, train) {
-  return train.r.map((s) => stationLngLat(net, s[0]));
+  return geoOf(net, train).pts.map((q) => [q.lng, q.lat]);
 }
 
 export function el(tag, props = {}, ...kids) {
@@ -145,11 +220,12 @@ export async function fetchJSON(url) {
 }
 
 // Shared fill-in for the status block and timetable (train page + dock detail).
-export function describeStatus(net, train, status) {
+// posOverride lets the page show where the train is estimated to be now instead of where it was last seen.
+export function describeStatus(net, train, status, posOverride = null) {
   const { state, age } = classify(status);
   const out = { state, age, delay: null, delayInfo: delayInfo(null), next: null, pos: null };
   if (state === 'none') return out;
-  out.pos = Math.max(0, Math.min(status.position, train.r.length - 1));
+  out.pos = Math.max(0, Math.min(posOverride ?? status.position, train.r.length - 1));
   out.delay = computeDelay(train, status.position, status.timestamp);
   out.delayInfo = delayInfo(out.delay);
   const nextIdx = Math.floor(out.pos) + 1;
@@ -157,7 +233,7 @@ export function describeStatus(net, train, status) {
     out.next = {
       idx: nextIdx,
       name: stationName(net, train.r[nextIdx][0]),
-      expected: train.r[nextIdx][1] + Math.max(0, out.delay),
+      expected: train.r[nextIdx][1] + out.delay,
     };
   }
   return out;
@@ -193,8 +269,9 @@ export function paintTimetable(table, train, info) {
     if (idx === i + 1) row.classList.add('next');
     if (idx > i) {
       const cell = row.querySelector('.eta');
-      cell.textContent = fmt12(train.r[idx][1] + Math.max(0, info.delay));
+      cell.textContent = fmt12(train.r[idx][1] + info.delay);
       if (info.delay >= 5) cell.classList.add('late');
+      else if (info.delay <= -5) cell.classList.add('early');
     }
   });
 }
