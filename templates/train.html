@@ -33,7 +33,7 @@
       </article>
 
       <section class="status" id="status" aria-live="polite" aria-label="Live status">
-        <div class="status-pill" data-role="pill" data-state="loading"><i></i><span>Checking live position</span></div>
+        <div class="status-pill" data-role="pill" data-state="loading"><i></i><span>Checking live position</span><em data-role="speed" aria-live="off"></em></div>
         <div class="status-grid">
           <div><span class="k">Delay</span><b data-role="delay">&ndash;</b></div>
           <div><span class="k">Next stop</span><b data-role="next">&ndash;</b></div>
@@ -54,6 +54,7 @@
             <button type="button" class="chip" data-cam="aerial" aria-pressed="false">Aerial</button>
           </div>
           <button type="button" class="chip" id="hudFollow" aria-pressed="true">Follow</button>
+          <span class="hud-speed" id="hudSpeed" aria-live="off" hidden><i></i><b></b></span>
         </div>
       </div>
     </div>

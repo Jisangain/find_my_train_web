@@ -54,6 +54,51 @@ export function classify(status) {
   return { state: age <= LIVE_MAX_AGE_MIN ? 'live' : 'stale', age };
 }
 
+const MOVING_KMH = 3;          // the app calls a train moving from this speed
+const STALE_AFTER = 300;       // s a report is trusted when it came with no movement plan
+const ESTIMATED_AFTER = 180;   // s after which a position driven by the plan is called an estimate
+
+/**
+ * What to say about a train right now, with the Android app's rules (LiveTrainSnapshot.compute):
+ *   stale      the report is older than the movement predicted from it: the plan's 10 minutes, else 5
+ *   estimated  still moving on the plan, but the report is more than 3 minutes old
+ *   moving     at least 3 km/h (or no speed at all and the tracker says it is moving)
+ *   stopped    anything else
+ * kmh is the speed the train is shown at, null when there is none. With a Motion it follows the predicted
+ * motion, so it agrees with the map; without one it is the reported speed.
+ */
+export function liveStatus(status, motion = null, nowSec = Date.now() / 1000) {
+  if (!status || !status.timestamp || status.position === undefined) return { state: 'none', kmh: null };
+  const age = nowSec - status.timestamp;
+  const plan = Array.isArray(status.plan) && status.plan.length > 1 ? Number(status.plan[status.plan.length - 1][1]) : null;
+  const planEnd = motion?.plan ? motion.horizon : plan;
+  if (age > (planEnd ?? STALE_AFTER)) return { state: 'stale', kmh: null };
+  const reported = Number.isFinite(status.speed_kmh) ? Math.max(0, status.speed_kmh) : null;
+  const kmh = motion?.ready ? motion.displayKmh(nowSec) : reported;
+  if (planEnd !== null && age > ESTIMATED_AFTER) return { state: 'estimated', kmh };
+  const moving = (kmh ?? 0) >= MOVING_KMH || (kmh === null && status.moving === true);
+  return { state: moving ? 'moving' : 'stopped', kmh };
+}
+
+/** '62 km/h' (with a ~ for an estimate), or '' when there is no speed worth showing. */
+export function speedText({ state, kmh }) {
+  if (kmh === null || kmh === undefined || (state !== 'moving' && state !== 'estimated')) return '';
+  return `${state === 'estimated' ? '~' : ''}${Math.round(kmh)} km/h`;
+}
+
+const setText = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
+
+/** The speed readout on the map: shown while the train is live, hidden otherwise. */
+export function paintSpeed(node, live) {
+  if (!node) return;
+  const show = live.state === 'moving' || live.state === 'stopped' || live.state === 'estimated';
+  node.hidden = !show;
+  if (!show) return;
+  node.dataset.state = live.state;
+  node.title = live.state === 'estimated' ? 'Estimated from the last report' : '';
+  setText(node.querySelector('b'), speedText(live) || (live.state === 'stopped' ? 'Stopped' : 'Moving'));
+}
+
 /** Minutes of the day in Dhaka for a unix timestamp, with seconds as a fraction. */
 function dhakaMinuteOfDay(tsSec) {
   return ((((tsSec + DHAKA_OFFSET_MIN * 60) % 86400) + 86400) % 86400) / 60;
@@ -350,9 +395,9 @@ export async function fetchJSON(url) {
 
 // Shared fill-in for the status block and timetable (train page + dock detail).
 // posOverride lets the page show where the train is estimated to be now instead of where it was last seen.
-export function describeStatus(net, train, status, posOverride = null) {
+export function describeStatus(net, train, status, posOverride = null, motion = null) {
   const { state, age } = classify(status);
-  const out = { state, age, delay: null, delayInfo: delayInfo(null), next: null, pos: null };
+  const out = { state, age, delay: null, delayInfo: delayInfo(null), next: null, pos: null, live: liveStatus(status, motion) };
   if (state === 'none') return out;
   out.pos = Math.max(0, Math.min(posOverride ?? status.position, train.r.length - 1));
   out.delay = computeDelay(train, status.position, status.timestamp);
@@ -409,13 +454,17 @@ export function paintTimetable(table, train, info) {
 export function paintStatus(root, info) {
   const q = (role) => root.querySelector(`[data-role="${role}"]`);
   const pill = q('pill'), delay = q('delay'), next = q('next'), seen = q('seen');
-  pill.dataset.state = info.state;
-  pill.querySelector('span').textContent = info.state === 'live' ? 'Live now'
-    : info.state === 'stale' ? `Last seen ${agoText(info.age)}` : 'No recent position';
+  const { state } = info.live;
+  pill.dataset.state = state;
+  setText(pill.querySelector('span'), {
+    moving: 'Moving', stopped: 'Stopped', estimated: 'Estimated',
+    stale: `Last seen ${agoText(info.age)}`, none: 'No recent position',
+  }[state]);
+  setText(q('speed'), speedText(info.live));
   delay.className = info.state === 'none' ? '' : info.delayInfo.kind;
-  delay.textContent = info.state === 'none' ? '–' : info.delayInfo.label;
-  next.textContent = info.next ? `${info.next.name.replace(/ \(.*/, '')} ${fmt12(info.next.expected)}` : '–';
-  seen.textContent = info.state === 'none' ? 'Not yet' : agoText(info.age);
+  setText(delay, info.state === 'none' ? '–' : info.delayInfo.label);
+  setText(next, info.next ? `${info.next.name.replace(/ \(.*/, '')} ${fmt12(info.next.expected)}` : '–');
+  setText(seen, info.state === 'none' ? 'Not yet' : agoText(info.age));
 }
 
 export const shortName = (name) => name.replace(/ \(.*/, '');

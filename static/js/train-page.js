@@ -1,13 +1,16 @@
 // Train page: live status, today's running day, and a lazily loaded 3D map.
 import {
-  classify, describeStatus, dhakaNow, el, fetchJSON, loadNetwork, paintStatus, paintTimetable,
+  classify, describeStatus, dhakaNow, el, fetchJSON, loadNetwork, paintSpeed, paintStatus, paintTimetable,
 } from './core.js';
 import { LiveMap } from './live.js';
+import { Motion } from './motion.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const mapEl = $('#map');
 const tid = mapEl.dataset.train;
 let net, train, status = null, live = null, mapStarted = false, flew = false, livePos = null;
+// The card has its own motion, so speed and position keep moving even before the map has loaded.
+let motion = null;
 
 // Which weekday is it in Dhaka, and does this train run?
 (function today() {
@@ -22,8 +25,10 @@ let net, train, status = null, live = null, mapStarted = false, flew = false, li
 })();
 
 function paint() {
-  const info = describeStatus(net, train, status, livePos);
+  livePos = motion?.ready ? motion.at(Date.now() / 1000, true).pos : null;
+  const info = describeStatus(net, train, status, livePos, motion);
   paintStatus($('#status'), info);
+  paintSpeed($('#hudSpeed'), info.live);
   paintTimetable($('#timetable'), train, info);
   return info;
 }
@@ -34,6 +39,7 @@ async function pollStatus() {
     const res = await fetchJSON(`/api/train/${tid}`);
     status = res.status && res.status.timestamp ? res.status : null;
   } catch { /* keep the previous status */ }
+  if (status) motion.push(status);
   const info = paint();
   if (live) {
     if (status) { if (live.selected === tid) live.feed(tid, status); else live.setActive({ [tid]: status }); }
@@ -58,7 +64,6 @@ async function startMap() {
   mapStarted = true;
   const map = new LiveMap({
     el: mapEl, net, mode: 'train', ids: [tid], padding: () => 50,
-    onMotion: ({ pos }) => { livePos = pos; paint(); },
     onFollow: (on) => $('#hudFollow').setAttribute('aria-pressed', String(on)),
     onCamera: (name) => $('#hud').querySelectorAll('[data-cam]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cam === name))),
   });
@@ -85,8 +90,10 @@ $('#hudFollow').addEventListener('click', () => {
 (async function boot() {
   net = await loadNetwork(mapEl.dataset.network);
   train = net.trains[tid];
+  motion = new Motion(net, train);
   await pollStatus();
   setInterval(pollStatus, 10000);
+  setInterval(() => { if (status && !document.hidden) paint(); }, 1000);   // speed, position and "last seen" keep moving
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pollStatus(); });
   if ('IntersectionObserver' in window) {
     const io = new IntersectionObserver((entries) => {

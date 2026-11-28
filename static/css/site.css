@@ -209,6 +209,11 @@ p { margin: 0 0 1em; }
 .hud-group .chip { border-color: transparent; background: transparent; }
 .hud-group .chip[aria-pressed="true"] { background: var(--ink); color: #fff; }
 .hud > .chip { background: var(--paper); }
+.hud-speed { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 14px; border-radius: 999px; border: 1.5px solid var(--ink); background: var(--paper); font-weight: 800; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.hud-speed[hidden] { display: none; }
+.hud-speed i { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+.hud-speed[data-state="stopped"] i { background: var(--amber); }
+.hud-speed[data-state="estimated"] i { opacity: .55; }
 .hud > .chip[aria-pressed="true"] { background: var(--ink); }
 .hud-embedded { left: 12px; right: 12px; bottom: 34px; }
 .side-sticky { position: relative; }
@@ -247,8 +252,11 @@ p { margin: 0 0 1em; }
 .status { margin-top: 16px; background: var(--paper); border: 1.5px solid var(--ink); border-radius: var(--radius); padding: 14px 18px 16px; }
 .status-pill { display: inline-flex; align-items: center; gap: 9px; font-weight: 700; }
 .status-pill i { width: 11px; height: 11px; border-radius: 50%; background: var(--steel); }
-.status-pill[data-state="live"] i { background: var(--ok); box-shadow: 0 0 0 0 rgba(23,138,85,.5); animation: ping 1.8s infinite; }
-.status-pill[data-state="stale"] i { background: var(--amber); }
+.status-pill[data-state="moving"] i { background: var(--ok); box-shadow: 0 0 0 0 rgba(23,138,85,.5); animation: ping 1.8s infinite; }
+.status-pill[data-state="estimated"] i { background: var(--ok); opacity: .55; }
+.status-pill[data-state="stopped"] i { background: var(--amber); }
+.status-pill em { font-style: normal; font-variant-numeric: tabular-nums; }
+.status-pill em:not(:empty)::before { content: "\00b7"; margin-right: 9px; color: var(--steel); }
 @keyframes ping { 70% { box-shadow: 0 0 0 9px rgba(23,138,85,0); } 100% { box-shadow: 0 0 0 0 rgba(23,138,85,0); } }
 .status-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
 .status-grid .k { display: block; font-size: .8rem; color: var(--steel); }

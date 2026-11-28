@@ -1,7 +1,7 @@
 // Home page: live map + dock (live list, trip planner, train detail).
 import {
-  SHOW_MAX_AGE_MIN, classify, delayInfo, computeDelay, describeStatus, dhakaNow, el, fetchJSON,
-  loadNetwork, paintStatus, paintTimetable, shortName, stationName, fmt12, agoText,
+  SHOW_MAX_AGE_MIN, classify, delayInfo, computeDelay, describeStatus, dhakaNow, el, fetchJSON, liveStatus,
+  loadNetwork, paintSpeed, paintStatus, paintTimetable, shortName, speedText, stationName, fmt12, agoText,
 } from './core.js';
 import { LiveMap } from './live.js';
 
@@ -66,20 +66,22 @@ function renderLiveList() {
     const cls = classify(status);
     if (!train || cls.state === 'none' || cls.age > SHOW_MAX_AGE_MIN) continue;
     const pos = Math.min(status.position, train.r.length - 1);
-    rows.push({ tid, train, cls, delay: computeDelay(train, pos, status.timestamp) });
+    rows.push({ tid, train, cls, delay: computeDelay(train, pos, status.timestamp), speed: liveStatus(status) });
   }
   rows.sort((a, b) => a.cls.age - b.cls.age);
   const list = $('#liveList');
-  list.replaceChildren(...rows.map(({ tid, train, cls, delay }) => {
+  list.replaceChildren(...rows.map(({ tid, train, cls, delay, speed }) => {
     const info = delayInfo(delay);
     const tag = cls.state === 'live'
       ? el('i', { class: `tag ${info.kind}`, text: info.label })
       : el('i', { class: 'tag stale', text: agoText(cls.age) });
     const first = shortName(stationName(net, train.r[0][0]));
     const last = shortName(stationName(net, train.r[train.r.length - 1][0]));
+    const going = speed.state === 'stopped' ? 'stopped' : speedText(speed);
     const a = el('a', { href: `/train/${train.s}` },
       el('b', { text: /\((\d+)\)/.exec(train.n)?.[1] || tid }),
-      el('span', { text: train.n.replace(/\s*\(\d+\)$/, '') }, el('small', { text: `${first} to ${last}` })), tag);
+      el('span', { text: train.n.replace(/\s*\(\d+\)$/, '') },
+        el('small', { text: going ? `${first} to ${last} · ${going}` : `${first} to ${last}` })), tag);
     a.addEventListener('click', (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); selectTrain(tid); });
     return el('li', {}, a);
   }));
@@ -107,7 +109,7 @@ function buildDetail(train, tid) {
           <div class="ticket-foot"><ul class="days" aria-label="Weekly running days"></ul></div></div>
       </article>
       <section class="status" aria-live="polite">
-        <div class="status-pill" data-role="pill" data-state="loading"><i></i><span>Checking live position</span></div>
+        <div class="status-pill" data-role="pill" data-state="loading"><i></i><span>Checking live position</span><em data-role="speed" aria-live="off"></em></div>
         <div class="status-grid">
           <div><span class="k">Delay</span><b data-role="delay"></b></div>
           <div><span class="k">Next stop</span><b data-role="next"></b></div>
@@ -141,8 +143,9 @@ function buildDetail(train, tid) {
 function paintDetail() {
   if (!detailRoot || !selected) return;
   const train = net.trains[selected];
-  const info = describeStatus(net, train, active[selected], livePos);
+  const info = describeStatus(net, train, active[selected], livePos, live?.motions.get(selected));
   paintStatus(detailRoot, info);
+  paintSpeed($('#hudSpeed'), info.live);
   paintTimetable($('.timetable', detailRoot), train, info);
 }
 

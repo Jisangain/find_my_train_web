@@ -1,7 +1,7 @@
 // Live map engine: overview with moving train icons, plus a 3D follow view for one train.
 import {
-  SHOW_MAX_AGE_MIN, angleDelta, classify, computeDelay, delayInfo, el, hopLine, hopsOf, lerpAngle, locate,
-  marksOf, posAtMeters, routeLine, splitRoute, stationLngLat, stationName,
+  SHOW_MAX_AGE_MIN, angleDelta, classify, computeDelay, delayInfo, el, hopLine, hopsOf, lerpAngle, liveStatus, locate,
+  marksOf, posAtMeters, routeLine, speedText, splitRoute, stationLngLat, stationName,
 } from './core.js';
 import { Motion } from './motion.js';
 
@@ -218,7 +218,9 @@ export class LiveMap {
   describe(entry) {
     const info = classify(entry.status);
     const d = delayInfo(entry.delay);
-    return info.state === 'live' ? d.label : `Last seen ${info.age} min ago`;
+    const speed = liveStatus(entry.status);
+    const going = speed.state === 'stopped' ? 'stopped' : speedText(speed);
+    return info.state === 'live' ? (going ? `${d.label} · ${going}` : d.label) : `Last seen ${info.age} min ago`;
   }
 
   // ---- data -----------------------------------------------------------

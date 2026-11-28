@@ -16,7 +16,7 @@ const JITTER = 50;        // m: smaller differences between fix and screen are b
 const JITTER_TAU = 0.5;   // s
 const MIN_SPEED = 0.8;    // m/s (about 3 km/h)
 const MAX_SPEED = 40;     // m/s: faster than this is bad data
-const WINDOW = 8;         // s either side of now to average the shown speed over
+const WINDOW = 10;        // s either side of now to average the shown speed over (the app uses the same)
 
 export class Motion {
   constructor(net, train) {
@@ -146,6 +146,24 @@ export class Motion {
     if (age < 0) return false;
     if (this.plan) return age <= this.horizon;
     return age <= MAX_EXTRAP && (this.speed || 0) >= MIN_SPEED;
+  }
+
+  /**
+   * The speed shown for the train, km/h (the app's displaySpeedKmh): the average over the ~20 s of predicted
+   * motion around now, so it agrees with the map, 0 while the plan holds the train at a station and its usual
+   * pace once it moves on. Outside the prediction it is the last reported speed, null if there never was one.
+   */
+  displayKmh(nowSec = Date.now() / 1000) {
+    if (!this.fix) return null;
+    const reported = this.speed === null ? null : this.speed * 3.6;
+    if (!this.plan && this.speed === null) return reported;
+    const age = nowSec - this.fix.t, horizon = this.horizon;
+    if (age < 0 || age >= horizon) return reported;
+    const from = Math.max(0, age - WINDOW), to = Math.min(horizon, age + WINDOW);
+    if (to - from < 1) return reported;
+    const kmh = ((this.raw(this.fix.t + to) - this.raw(this.fix.t + from)) / (to - from)) * 3.6;
+    if (!Number.isFinite(kmh)) return reported;
+    return kmh < 1 ? 0 : kmh;
   }
 
   /** {m, pos, speed}: metres along the route, stop-index position, and speed in m/s of the shown motion. */
