@@ -114,72 +114,114 @@ function buildCoach(sideMat, roofMat, endMat, underMat) {
   g.add(body);
   g.add(box(W - 0.6, 0.3, 4, mat(C.roof), 0, ROOF + 0.15, -5));        // roof equipment
   g.add(box(W - 0.6, 0.3, 4, mat(C.roof), 0, ROOF + 0.15, 5));
-  bogie(g, -7.2, [-0.9, 0.9]);
-  bogie(g, 7.2, [-0.9, 0.9]);
+  g.add(box(W - 0.7, ROOF - FLOOR - 0.4, GAP + 0.5, mat(C.dark), 0, (FLOOR + ROOF) / 2, -COACH_LEN / 2 - GAP / 2)); // gangway to the car ahead
+  bogie(g, -BOGIE, [-0.9, 0.9]);
+  bogie(g, BOGIE, [-0.9, 0.9]);
   return g;
 }
 
-export function buildTrain(coaches = 7) {
-  const train = new THREE.Group();
-  const loco = buildLoco(mat(C.green));
-  train.add(loco);
-  const cars = [loco];   // the parts that shake on their own while the train runs
+const BOGIE = 7.2;            // coach bogie centres sit this far either side of its middle
+const LOCO_BOGIE = 4.9;       // locomotive bogie centres, either side of its middle (they are 4.6 and 14.4 from the nose)
 
-  const tex = coachTexture();
-  const side = new THREE.MeshLambertMaterial({ map: tex, emissive: 0x2a2a2a, emissiveMap: tex });
-  const roofMat = mat(C.deep);
-  const endMat = mat(C.dark);
-  const under = mat(C.dark);
-  const gangway = mat(C.dark);
-
-  let z = LOCO_LEN + GAP;
-  for (let i = 0; i < coaches; i++) {
-    const coach = buildCoach(side, roofMat, endMat, under);
-    coach.position.z = z + COACH_LEN / 2;
-    train.add(coach);
-    cars.push(coach);
-    train.add(box(W - 0.7, ROOF - FLOOR - 0.4, GAP + 0.3, gangway, 0, (FLOOR + ROOF) / 2, z - GAP / 2 + (i === 0 ? 0 : 0)));
-    z += COACH_LEN + GAP;
-  }
-  const length = z;
-
+// One car of the train. `shaker` carries the rumble; the shadow stays put on the ground.
+function makeUnit(content, shift, length, span, centerFromNose) {
+  const obj = new THREE.Group();
+  const shaker = new THREE.Group();
+  content.position.z = shift;
+  shaker.add(content);
+  obj.add(shaker);
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(W * 1.5, length + 4),
+    new THREE.PlaneGeometry(W * 1.5, length + 0.8),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.set(0, 0.04, length / 2);
-  train.add(shadow);
+  shadow.position.y = 0.04;
+  obj.add(shadow);
+  return { obj, shaker, span, center: centerFromNose };
+}
+
+/** A locomotive and coaches as separate cars: each is placed on the track behind the one in front of it. */
+export function buildTrain(coaches = 9) {
+  const root = new THREE.Group();
+  const units = [];
+
+  const loco = buildLoco(mat(C.green));
+  units.push(makeUnit(loco, -LOCO_LEN / 2, LOCO_LEN, LOCO_BOGIE, LOCO_LEN / 2));
 
   const beam = new THREE.Mesh(
     new THREE.PlaneGeometry(14, 60),
     new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
   beam.rotation.x = -Math.PI / 2;
   beam.position.set(0, 0.12, -30);
-  train.add(beam);
+  loco.add(beam);
 
-  train.userData.length = length;
-  train.userData.cars = cars;
-  return train;
+  const tex = coachTexture();
+  const side = new THREE.MeshLambertMaterial({ map: tex, emissive: 0x2a2a2a, emissiveMap: tex });
+  const roofMat = mat(C.deep);
+  const endMat = mat(C.dark);
+  const under = mat(C.dark);
+
+  let z = LOCO_LEN + GAP;
+  for (let i = 0; i < coaches; i++) {
+    units.push(makeUnit(buildCoach(side, roofMat, endMat, under), 0, COACH_LEN, BOGIE, z + COACH_LEN / 2));
+    z += COACH_LEN + GAP;
+  }
+  for (const u of units) { u.obj.scale.set(1, 1, 1); root.add(u.obj); }
+  root.userData.length = z;
+  root.userData.units = units;
+  return root;
 }
 
-/** MapLibre custom layer that draws the train at a lng/lat with a compass heading. */
+const kmOf = (lat) => [111320 * Math.cos(lat * RAD), 110574];
+
+/**
+ * MapLibre custom layer that draws the train. setPose() gives the position of the nose; the path the
+ * nose has travelled (the trail) is what the cars then follow, so the train bends round curves.
+ */
 export class TrainLayer {
-  constructor({ scale = 3, cross = 2.5, minZoom = 11 } = {}) {
+  constructor({ scale = 2, cross = 2.5, minZoom = 12.3, coaches = 9 } = {}) {
     this.id = 'train3d';
     this.type = 'custom';
     this.renderingMode = '3d';
     this.scale = scale;
     this.cross = cross;
     this.minZoom = minZoom;
+    this.coaches = coaches;
     this.pose = { lng: 90.4, lat: 23.8, bearing: 0 };
     this.visible = true;
-    this.speed = 0;        // m/s, set by the map; drives the shake
-    this.shakeLevel = 0;   // eased 0..1 so the shake builds up and dies down instead of switching
+    this.chain = [];        // trail points, nose first: [{lng, lat}]
+    this.needsSeed = true;  // set when the nose jumps, so the owner can lay the cars out again
+    this.speed = 0;         // m/s, set by the map; drives the shake
+    this.shakeLevel = 0;    // eased 0..1 so the shake builds up and dies down instead of switching
     this.lastFrame = 0;
     this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
+  get lengthMeters() { return this.length * this.scale; }
+
   setSpeed(v) { this.speed = v; }
+
+  /** Replace the trail with points laid out behind the nose (nose first). */
+  seed(points) {
+    this.chain = points.map((p) => ({ lng: p.lng, lat: p.lat }));
+    this.needsSeed = false;
+    this.map?.triggerRepaint();
+  }
+
+  /** Move the nose. Extends the trail as the train moves; flags a jump that the trail cannot follow. */
+  setPose(pose) {
+    this.pose = pose;
+    const chain = this.chain;
+    if (!chain.length) chain.push({ lng: pose.lng, lat: pose.lat });
+    const head = chain[0];
+    head.lng = pose.lng; head.lat = pose.lat;
+    if (chain.length > 1) {
+      const [kx, ky] = kmOf(pose.lat);
+      const g = Math.hypot((head.lng - chain[1].lng) * kx, (head.lat - chain[1].lat) * ky);
+      if (g > 30) this.needsSeed = true;
+      else if (g >= 1.5) chain.splice(1, 0, { lng: head.lng, lat: head.lat });
+    }
+    this.map?.triggerRepaint();
+  }
 
   /** Rumble and sway: the engine hums, every car rocks, and each one clacks over the rail joints in turn. */
   shake(t, dt) {
@@ -187,20 +229,66 @@ export class TrainLayer {
     this.shakeLevel += (target - this.shakeLevel) * Math.min(1, dt * 2.5);
     const k = this.shakeLevel * (this.calm ? 0.25 : 1);
     const idle = this.calm ? 0.03 : 0.12;      // a stopped diesel still idles
-    this.train.userData.cars.forEach((car, i) => {
+    this.units.forEach(({ shaker }, i) => {
       const engine = i === 0;
       const amp = engine ? Math.max(k, idle * (1 - this.shakeLevel)) : k;
       const ph = i * 1.9;
       const clack = Math.exp(-((t * 1.7 + i * 0.13) % 1) * 9);   // brief jolt, rippling down the train
       const rumble = engine ? Math.sin(t * 61) * 0.035 + Math.sin(t * 47 + 1) * 0.02 : Math.sin(t * 33 + ph) * 0.012;
-      car.position.y = amp * (0.07 * (Math.sin(t * 17 + ph) * 0.6 + Math.sin(t * 29 + ph * 1.7) * 0.4) + rumble + 0.05 * clack);
-      car.position.x = amp * (0.06 * Math.sin(t * 11 + ph * 2.3) + (engine ? Math.sin(t * 53) * 0.03 : 0));
-      car.rotation.z = amp * (0.014 * Math.sin(t * 9 + ph * 1.3) + 0.006 * clack * (i % 2 ? 1 : -1));
-      car.rotation.x = amp * 0.005 * Math.sin(t * 14 + ph);
+      shaker.position.y = amp * (0.07 * (Math.sin(t * 17 + ph) * 0.6 + Math.sin(t * 29 + ph * 1.7) * 0.4) + rumble + 0.05 * clack);
+      shaker.position.x = amp * (0.06 * Math.sin(t * 11 + ph * 2.3) + (engine ? Math.sin(t * 53) * 0.03 : 0));
+      shaker.rotation.z = amp * (0.014 * Math.sin(t * 9 + ph * 1.3) + 0.006 * clack * (i % 2 ? 1 : -1));
+      shaker.rotation.x = amp * 0.005 * Math.sin(t * 14 + ph);
     });
   }
 
-  get lengthMeters() { return this.train.userData.length * this.scale; }
+  /** Put every car on the trail: each one sits between its two bogies, facing from the rear bogie to the front one. */
+  arrange() {
+    const { chain, pose, scale } = this;
+    const [kx, ky] = kmOf(pose.lat);
+    const need = (this.length + 4) * scale;
+    // Distance of every trail point from the nose; points beyond the train's length are dropped.
+    const cum = [0];
+    let keep = chain.length;
+    for (let i = 1; i < chain.length; i++) {
+      cum.push(cum[i - 1] + Math.hypot((chain[i].lng - chain[i - 1].lng) * kx, (chain[i].lat - chain[i - 1].lat) * ky));
+      if (cum[i] > need + 30) { keep = i + 1; break; }
+    }
+    chain.length = keep;
+    const last = chain.length - 1;
+    const back = (pose.bearing + 180) * RAD;
+    const at = (s) => {
+      if (chain.length === 1 || s >= cum[last]) {
+        // Past the end of the trail: carry straight on in the direction the trail was heading.
+        let dx = Math.sin(back), dy = Math.cos(back);
+        if (last > 0) {
+          const ex = (chain[last].lng - chain[last - 1].lng) * kx, ey = (chain[last].lat - chain[last - 1].lat) * ky;
+          const l = Math.hypot(ex, ey);
+          if (l > 0.01) { dx = ex / l; dy = ey / l; }
+        }
+        const over = s - cum[last];
+        return [(chain[last].lng - chain[0].lng) * kx + dx * over, (chain[last].lat - chain[0].lat) * ky + dy * over];
+      }
+      let lo = 0, hi = last;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= s) lo = mid; else hi = mid; }
+      const f = (s - cum[lo]) / Math.max(1e-6, cum[hi] - cum[lo]);
+      return [
+        (chain[lo].lng - chain[0].lng) * kx + ((chain[hi].lng - chain[lo].lng) * kx) * f,
+        (chain[lo].lat - chain[0].lat) * ky + ((chain[hi].lat - chain[lo].lat) * ky) * f,
+      ];
+    };
+    let heading = pose.bearing;
+    for (const u of this.units) {
+      const centre = u.center * scale, span = u.span * scale;
+      const f = at(Math.max(0, centre - span)), r = at(centre + span);
+      const dx = f[0] - r[0], dy = f[1] - r[1];
+      if (Math.hypot(dx, dy) > 0.05) heading = (Math.atan2(dx, dy) / RAD + 360) % 360;
+      // East/north metres from the nose, as model units: +x east, -z north.
+      u.obj.position.set((f[0] + r[0]) / 2 / scale, 0, -(f[1] + r[1]) / 2 / scale);
+      u.obj.rotation.y = -heading * RAD;
+      u.obj.scale.set(this.cross, this.cross, 1);
+    }
+  }
 
   onAdd(map, gl) {
     this.map = map;
@@ -210,19 +298,13 @@ export class TrainLayer {
     const sun = new THREE.DirectionalLight(0xfff4dc, 1.7);
     sun.position.set(-0.6, 1, 0.5);
     this.scene.add(sun);
-    this.train = buildTrain();
-    this.train.scale.set(this.cross, this.cross, 1);
-    this.root = new THREE.Group();
-    this.root.add(this.train);
+    this.root = buildTrain(this.coaches);
+    this.units = this.root.userData.units;
+    this.length = this.root.userData.length;
     this.scene.add(this.root);
     this.rotX = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), Math.PI / 2);
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
-  }
-
-  setPose(pose) {
-    this.pose = pose;
-    this.map?.triggerRepaint();
   }
 
   render(_gl, matrix) {
@@ -230,10 +312,10 @@ export class TrainLayer {
     const now = performance.now() / 1000;
     this.shake(now, Math.min(0.1, now - (this.lastFrame || now)));
     this.lastFrame = now;
-    const { lng, lat, bearing } = this.pose;
+    this.arrange();
+    const { lng, lat } = this.pose;
     const mc = maplibregl.MercatorCoordinate.fromLngLat([lng, lat], 0);
     const s = mc.meterInMercatorCoordinateUnits() * this.scale;
-    this.root.rotation.y = -bearing * RAD;
     const l = new THREE.Matrix4()
       .makeTranslation(mc.x, mc.y, mc.z)
       .scale(new THREE.Vector3(s, -s, s))

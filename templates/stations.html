@@ -12,7 +12,7 @@
   <section class="band tight" id="l-{{ letter }}" aria-labelledby="h-{{ letter }}">
     <h2 id="h-{{ letter }}">{{ letter }}</h2>
     <ul class="cols">
-      {% for s in items %}<li><a href="{{ station_path(s) }}">{{ s.name }}</a><span>{{ s.train_count }}</span></li>{% endfor %}
+      {% for s in items %}<li><a href="{{ station_path(s) }}">{{ s.name }}</a> <small class="bn-inline" lang="bn">{{ s.bn_short }}</small><span>{{ s.train_count }}</span></li>{% endfor %}
     </ul>
   </section>
   {% endfor %}

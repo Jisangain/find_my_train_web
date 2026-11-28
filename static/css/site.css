@@ -19,6 +19,12 @@
   font-family: 'Archivo', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
+/* Bangla falls back to system fonts: Archivo has no Bengali glyphs and a web font would add a large download. */
+:lang(bn) { font-family: 'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', 'Kalpurush', 'Siyam Rupali', 'Vrinda', system-ui, sans-serif; font-stretch: 100%; letter-spacing: 0; }
+.bn-name { margin: 2px 0 6px; color: var(--steel); font-size: 1.02rem; line-height: 1.4; }
+.bn-inline { color: var(--steel); font-size: .85rem; }
+.stub-bn { font-size: .88rem; }
+
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--top-h) + 12px); }
 body {

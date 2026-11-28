@@ -129,7 +129,45 @@ export function geoOf(net, train) {
   const cum = [0];
   for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + metersBetween(pts[k - 1], pts[k]));
   train.geo = { pts, cum, total: cum[cum.length - 1] };
+  train.geo.sm = smoothed(pts);
   return train.geo;
+}
+
+const CURVE_R = 200;   // m: radius used to round the corners of the route data
+
+/**
+ * The route with its corners rounded. The data only has a point per station or bend, so the raw line
+ * turns sharply at each one; a real train takes a curve. Stops stay exactly where they are, and so do
+ * reversals (turns of more than about 100 degrees).
+ */
+function smoothed(pts) {
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i - 1], v = pts[i], b = pts[i + 1];
+    const la = metersBetween(a, v), lb = metersBetween(v, b);
+    if (v.kind === 1 || la < 1 || lb < 1) { out.push(v); continue; }
+    const kx = 111320 * Math.cos(v.lat * RAD), ky = 110574;
+    const ux = ((a.lng - v.lng) * kx) / la, uy = ((a.lat - v.lat) * ky) / la;   // unit vector towards the previous point
+    const wx = ((b.lng - v.lng) * kx) / lb, wy = ((b.lat - v.lat) * ky) / lb;   // and towards the next
+    const turn = Math.PI - Math.acos(Math.max(-1, Math.min(1, ux * wx + uy * wy)));
+    if (turn < 0.05 || turn > 1.75) { out.push(v); continue; }
+    const t = Math.min(CURVE_R * Math.tan(turn / 2), 0.45 * la, 0.45 * lb);
+    const p1 = { lng: v.lng + (ux * t) / kx, lat: v.lat + (uy * t) / ky, pos: v.pos + (a.pos - v.pos) * (t / la) };
+    const p2 = { lng: v.lng + (wx * t) / kx, lat: v.lat + (wy * t) / ky, pos: v.pos + (b.pos - v.pos) * (t / lb) };
+    const n = Math.max(2, Math.ceil((t * turn) / 12));
+    for (let k = 0; k <= n; k++) {
+      const s = k / n, q = 1 - s;
+      out.push({
+        lng: q * q * p1.lng + 2 * q * s * v.lng + s * s * p2.lng,
+        lat: q * q * p1.lat + 2 * q * s * v.lat + s * s * p2.lat,
+        pos: p1.pos + (p2.pos - p1.pos) * s, kind: -1,
+      });
+    }
+  }
+  out.push(pts[pts.length - 1]);
+  const cum = [0];
+  for (let k = 1; k < out.length; k++) cum.push(cum[k - 1] + metersBetween(out[k - 1], out[k]));
+  return { pts: out, cum, total: cum[cum.length - 1] };
 }
 
 function metersBetween(a, b) {
@@ -149,7 +187,7 @@ function segmentAt(pts, p) {
 
 /** Metres along the way for a stop-index position. */
 export function metersAtPos(net, train, pos) {
-  const { pts, cum } = geoOf(net, train);
+  const { pts, cum } = geoOf(net, train).sm;
   const p = Math.max(0, Math.min(pos, train.r.length - 1));
   const k = segmentAt(pts, p);
   const span = pts[k + 1].pos - pts[k].pos;
@@ -159,7 +197,7 @@ export function metersAtPos(net, train, pos) {
 
 /** Stop-index position for a distance along the way. */
 export function posAtMeters(net, train, m) {
-  const { pts, cum, total } = geoOf(net, train);
+  const { pts, cum, total } = geoOf(net, train).sm;
   const d = Math.max(0, Math.min(m, total));
   let lo = 0, hi = pts.length - 2;
   while (lo < hi) {
@@ -173,7 +211,7 @@ export function posAtMeters(net, train, m) {
 
 /** Where on the map a stop-index position is, and which way the train faces there. */
 export function locate(net, train, pos) {
-  const { pts } = geoOf(net, train);
+  const { pts } = geoOf(net, train).sm;
   const p = Math.max(0, Math.min(pos, train.r.length - 1));
   const k = segmentAt(pts, p);
   const a = pts[k], b = pts[k + 1];
@@ -189,7 +227,7 @@ export function locate(net, train, pos) {
 
 /** The route as two lines split at a position: what has been run and what is left. */
 export function splitRoute(net, train, pos) {
-  const { pts } = geoOf(net, train);
+  const { pts } = geoOf(net, train).sm;
   const here = locate(net, train, pos);
   const point = [here.lng, here.lat];
   const k = segmentAt(pts, Math.max(0, Math.min(pos, train.r.length - 1)));
@@ -198,7 +236,7 @@ export function splitRoute(net, train, pos) {
 }
 
 export function routeLine(net, train) {
-  return geoOf(net, train).pts.map((q) => [q.lng, q.lat]);
+  return geoOf(net, train).sm.pts.map((q) => [q.lng, q.lat]);
 }
 
 export function el(tag, props = {}, ...kids) {

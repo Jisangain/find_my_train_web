@@ -14,6 +14,7 @@
           <p class="ticket-no" aria-hidden="true">{{ t.number }}</p>
           <div>
             <h1>{{ t.name }} <span class="sr">train</span><span class="num">({{ t.number }})</span></h1>
+            <p class="bn-name" lang="bn">{{ t.bn_label }}</p>
             <p class="ticket-route"><span>{{ t.origin.name }}</span> <svg class="to" viewBox="0 0 24 8" aria-label="to" role="img"><path d="M0 4h21M17 1l4 3-4 3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> <span>{{ t.dest.name }}</span></p>
           </div>
         </div>
@@ -82,10 +83,19 @@
 
   <section class="band prose" aria-labelledby="about-h">
     <h2 id="about-h">About {{ t.label }}</h2>
-    <p>{{ summary }}</p>
+    <p>{{ summary }}{% if route_note %} {{ route_note }}{% endif %}</p>
     <p>{{ t.name }} is a {{ t.kind }} operated by Bangladesh Railway. The times above are scheduled times; the live status shows how far the train is from them when a passenger on board shares a position.</p>
     {% if ret %}<p>The train going the other way is <a href="{{ train_path(ret) }}">{{ ret.label }}</a> ({{ ret.origin.short }} to {{ ret.dest.short }}, {{ ret.depart.clock }}).</p>{% endif %}
   </section>
+
+  {% if line_routes %}
+  <section class="band tight" aria-labelledby="line-h">
+    <h2 id="line-h">Routes on the {{ t.name }} line</h2>
+    <ul class="route-list">
+      {% for a, b, n in line_routes %}<li><a href="{{ route_path(a, b) }}">{{ a.short }} to {{ b.short }}</a><span>{{ n }} trains</span></li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 
   {% if others %}
   <section class="band" aria-labelledby="oth-h">

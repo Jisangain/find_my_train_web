@@ -56,6 +56,22 @@ def to_minutes(hhmm):
     return int(h) * 60 + int(m)
 
 
+BN_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
+
+
+def bn_digits(value):
+    return str(value).translate(BN_DIGITS)
+
+
+def _bn_station(text, en_name=""):
+    """data.json writes 'ঢাকা/কমলাপুর' and 'দর্শনা_হল্ট'; turn those into 'ঢাকা (কমলাপুর)' and 'দর্শনা হল্ট'."""
+    text = (text or "").replace("_", " ").strip()
+    if "/" in text:
+        head, tail = [p.strip() for p in text.split("/", 1)]
+        text = f"{head} ({tail})"
+    return text
+
+
 def haversine(a, b):
     """Metres between two (lat, lon) pairs."""
     la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
@@ -139,7 +155,9 @@ class Railway:
         self.stations = {}
         self.station_by_slug = {}
         for sid, loc in raw["sid_to_sloc"].items():
-            label = _station_label(sid, raw["sid_to_sname"].get(sid, sid))
+            names = raw["sid_to_sname"].get(sid, [sid])
+            label = _station_label(sid, names)
+            bn = _bn_station(names[1]) if len(names) > 1 else label
             slug = slugify(sid)
             st = {
                 "sid": sid,
@@ -148,6 +166,7 @@ class Railway:
                 "slug": slug,
                 "lat": loc[0],
                 "lon": loc[1],
+                "bn": bn, "bn_short": bn.split(" (")[0],
                 "aka": STATION_ALIASES.get(sid, []),
                 "stops": [],       # (train, stop) pairs, filled by _build_indexes
                 "neighbors": set(),
@@ -174,6 +193,10 @@ class Railway:
                 continue
             name, number = _train_title(label)
             number = number or tid
+            bn_raw = label[1] if isinstance(label, list) and len(label) > 1 else ""
+            m = re.match(r"^(.*?)\s*\(([^)]*)\)\s*$", bn_raw)
+            bn_name = (m.group(1) if m else bn_raw).strip() or name
+            bn_label = f"{bn_name} ({m.group(2)})" if m else f"{bn_name} ({bn_digits(number)})"
 
             # Walk the full list once, keeping stops and the in-between path points together.
             entries = []
@@ -242,6 +265,7 @@ class Railway:
             train = {
                 "id": tid, "number": number, "name": name,
                 "label": f"{name} ({number})", "slug": slug,
+                "bn": bn_name, "bn_label": bn_label,
                 "stops": stops, "origin": stops[0]["station"], "dest": stops[-1]["station"],
                 "depart": stops[0], "arrive": stops[-1],
                 "duration": stops[-1]["abs"] - stops[0]["abs"],
@@ -308,6 +332,19 @@ class Railway:
         self.popular_routes = [(a, b, len(r)) for (a, b), r in ranked if len(r) >= 2]
         self.hubs = sorted(self.stations.values(), key=lambda s: -s["train_count"])
 
+        # The routes worth asking Google to index: served by at least 4 trains, or by 2+ between two
+        # of the busiest stations. The rest stay reachable and indexable but are not in the sitemap.
+        hub_ids = {s["sid"] for s in self.hubs[:30]}
+        self.strong_routes = [
+            (a, b, n) for a, b, n in self.popular_routes
+            if n >= 4 or (a in hub_ids and b in hub_ids)
+        ]
+        strong_from = defaultdict(list)
+        for a, b, n in self.strong_routes:
+            strong_from[a].append((self.stations[b], n))
+        self.strong_from = dict(strong_from)
+        self._strong_set = set(self.strong_routes)
+
         seen, featured = set(), []
         for t in sorted(self.trains.values(), key=lambda t: (-len(t["stops"]), t["number"])):
             if t["name"] not in seen:
@@ -333,6 +370,26 @@ class Railway:
     def route_slug(a, b):
         return f"{a['slug']}-to-{b['slug']}"
 
+    def routes_from(self, st):
+        """Every strong route that starts at this station: [(station, trains)], busiest first."""
+        return self.strong_from.get(st["sid"], [])
+
+    def line_routes(self, train, limit=6):
+        """Strong routes between this train's own stops, longest and busiest first."""
+        seen, out = set(), []
+        stops = train["stops"]
+        for i, a in enumerate(stops):
+            for b in stops[i + 1:]:
+                key = (a["sid"], b["sid"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows = self.pairs.get(key, [])
+                if (a["sid"], b["sid"], len(rows)) in self._strong_set and b["abs"] - a["abs"] >= 60:
+                    out.append((a["station"], b["station"], len(rows), b["abs"] - a["abs"]))
+        out.sort(key=lambda r: (-r[2], -r[3]))
+        return [(a, b, n) for a, b, n, _ in out[:limit]]
+
     def related_stations(self, st, limit=8):
         """Stations reachable from this one by the most trains."""
         counts = defaultdict(int)
@@ -345,11 +402,11 @@ class Railway:
     # ---- payloads for the browser ------------------------------------
     def search_index(self):
         trains = [
-            [t["label"], t["slug"], f'{t["origin"]["short"]} to {t["dest"]["short"]}', t["number"]]
+            [t["label"], t["slug"], f'{t["origin"]["short"]} to {t["dest"]["short"]}', t["number"], t["bn_label"]]
             for t in sorted(self.trains.values(), key=lambda t: (t["name"], t["number"]))
         ]
         stations = [
-            [s["name"], s["slug"], " ".join(s["aka"]), s["train_count"]]
+            [s["name"], s["slug"], " ".join(s["aka"]), s["train_count"], s["bn"]]
             for s in sorted(self.stations.values(), key=lambda s: s["name"]) if s["train_count"]
         ]
         return {"trains": trains, "stations": stations}

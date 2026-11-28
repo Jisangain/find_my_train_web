@@ -8,8 +8,8 @@
   {{ breadcrumbs(crumbs) }}
   <header class="page-head">
     <h1>{{ a.short }} to {{ b.short }} trains</h1>
-    <p class="lede">{{ rows|length }} direct train{{ '' if rows|length == 1 else 's' }} from {{ a.name }} to {{ b.name }}.
-      {% if rows|length > 1 %}The fastest takes {{ fmt_duration(fastest.duration) }}.{% else %}The journey takes {{ fmt_duration(fastest.duration) }}.{% endif %}</p>
+    <p class="bn-name" lang="bn">{{ a.bn_short }} থেকে {{ b.bn_short }} ট্রেনের সময়সূচী ({{ a.bn_short }} টু {{ b.bn_short }})</p>
+    <p class="lede">{{ blurb }}</p>
     <dl class="facts facts-inline">
       <div><dt>First train</dt><dd>{{ earliest.from.clock }}</dd></div>
       <div><dt>Last train</dt><dd>{{ latest.from.clock }}</dd></div>

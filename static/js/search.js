@@ -14,14 +14,14 @@ function score(text, q) {
 function search(index, raw) {
   const q = raw.trim().toLowerCase();
   if (!q) return [];
-  const trains = index.trains.map(([label, slug, route, number]) => {
+  const trains = index.trains.map(([label, slug, route, number, bn]) => {
     const s = Math.min(
       /^\d+$/.test(q) ? (number === q ? 0 : number.startsWith(q) ? 1 : 9) : 9,
-      score(label, q), score(route, q) + 2);
+      score(label, q), score(route, q) + 2, bn ? score(bn, q) : 9);
     return { type: 'train', s, label, slug, sub: route, key: number };
   });
-  const stations = index.stations.map(([name, slug, aka, count]) => ({
-    type: 'station', s: Math.min(score(name, q), aka ? score(aka, q) : 9), label: name, slug,
+  const stations = index.stations.map(([name, slug, aka, count, bn]) => ({
+    type: 'station', s: Math.min(score(name, q), aka ? score(aka, q) : 9, bn ? score(bn, q) : 9), label: name, slug,
     sub: `${count} train${count === 1 ? '' : 's'}`, key: 'Stn',
   }));
   return [...trains, ...stations].filter((r) => r.s < 9)

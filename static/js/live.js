@@ -1,7 +1,7 @@
 // Live map engine: overview with moving train icons, plus a 3D follow view for one train.
 import {
   SHOW_MAX_AGE_MIN, angleDelta, classify, computeDelay, delayInfo, el, geoOf, lerpAngle, locate,
-  routeLine, splitRoute, stationLngLat, stationName,
+  posAtMeters, routeLine, splitRoute, stationLngLat, stationName,
 } from './core.js';
 import { Motion } from './motion.js';
 
@@ -230,6 +230,8 @@ export class LiveMap {
       if (this.ids && !this.ids.has(tid)) continue;
       const cls = classify(status);
       if (cls.state === 'none' || (cls.age > SHOW_MAX_AGE_MIN && tid !== this.selected)) continue;
+      // The selected train is fed through feed(), with the plan the single-train endpoint adds.
+      if (tid === this.selected && this.motions.has(tid)) { seen.add(tid); continue; }
       if (this.upsert(tid, status, now)) seen.add(tid);
     }
     for (const tid of [...this.entries.keys()]) {
@@ -253,10 +255,9 @@ export class LiveMap {
     if (tid === this.selected) {
       // The selected train is driven by its estimated motion; a fresh sighting only corrects it.
       const motion = this.motionFor(tid);
-      if (status.prev) motion.push(status.prev);
       motion.push(status);
       this.entries.set(tid, entry);
-      if (!entry.t1) { entry.from = { ...entry.cur }; entry.to = { ...entry.cur }; entry.t0 = entry.t1 = now; }
+      if (!entry.t1) { entry.from = { ...entry.cur }; entry.to = { ...entry.cur }; entry.t0 = now; entry.t1 = now + 1; }
       this.lastSnap = 0;
       return true;
     }
@@ -281,10 +282,14 @@ export class LiveMap {
   }
 
   // ---- rail snapping --------------------------------------------------
-  snapped(raw) {
+  railFeatures() {
     const map = this.map;
-    if (!map || map.getZoom() < 12 || !this.railLayerIds.length) return raw;
-    const feats = map.queryRenderedFeatures({ layers: this.railLayerIds });
+    if (!map || map.getZoom() < 12 || !this.railLayerIds.length) return null;
+    return map.queryRenderedFeatures({ layers: this.railLayerIds });
+  }
+
+  snapped(raw, feats = this.railFeatures(), maxMeters = 2500) {
+    if (!feats) return raw;
     const kx = 111320 * Math.cos(raw.lat * RAD), ky = 110574;
     let best = null;
     for (const f of feats) {
@@ -302,7 +307,7 @@ export class LiveMap {
         }
       }
     }
-    if (!best || Math.sqrt(best.d) > 2500) return raw;
+    if (!best || Math.sqrt(best.d) > maxMeters) return raw;
     let bearing = best.brg;
     if (Math.abs(angleDelta(bearing, raw.bearing)) > 90) bearing = (bearing + 180) % 360;
     return { lng: best.lng, lat: best.lat, bearing };
@@ -312,13 +317,51 @@ export class LiveMap {
   aimAt(tid, ahead = 0) {
     const entry = this.entries.get(tid);
     const mo = this.motions.get(tid);
-    const est = mo && mo.at(Date.now() / 1000 + ahead);
+    const est = mo && mo.at(Date.now() / 1000 + ahead, true);
     const raw = est ? locate(this.net, this.net.trains[tid], est.pos) : entry.raw;
     return this.snapped(raw);
   }
 
   resnap() {
     this.lastSnap = 0;
+  }
+
+  /**
+   * Lay the train out behind its head along the route, on the rails once they are drawn, so the cars
+   * start on the track instead of in a straight line. From then on they follow the head's own path.
+   */
+  seedTrail() {
+    const tid = this.selected, layer = this.layer3d;
+    const mo = tid && this.motions.get(tid), entry = tid && this.entries.get(tid);
+    if (!mo || !mo.ready || !layer || !entry) return;
+    const train = this.net.trains[tid];
+    const est = mo.at(Date.now() / 1000, true);
+    const feats = this.railFeatures();
+    const STEP = 6, reach = layer.lengthMeters + 60;
+    const kx = 111320 * Math.cos(entry.cur.lat * RAD), ky = 110574;
+    const gap = (a, b) => Math.hypot((a.lng - b.lng) * kx, (a.lat - b.lat) * ky);
+    const here = locate(this.net, train, est.pos);
+    const pts = [{ lng: entry.cur.lng, lat: entry.cur.lat }];
+    let prev = pts[0];
+    let off = { lng: entry.cur.lng - here.lng, lat: entry.cur.lat - here.lat };   // how far the rails sit from the straight route
+    for (let d = STEP; d <= reach && est.m - d > 0; d += STEP) {
+      const raw = locate(this.net, train, posAtMeters(this.net, train, est.m - d));
+      // The route is only an approximation of the rails, so carry the head's own offset to them back along it.
+      let pt = { lng: raw.lng + off.lng, lat: raw.lat + off.lat };
+      const snap = feats ? this.snapped(raw, feats, 400) : raw;
+      // A rail point is only trusted where it agrees with that (no hopping to a neighbouring track).
+      if (snap !== raw && gap(snap, pt) <= 8 && gap(snap, prev) <= STEP * 2) {
+        pt = { lng: snap.lng, lat: snap.lat };
+        off = { lng: (off.lng + (pt.lng - raw.lng)) / 2, lat: (off.lat + (pt.lat - raw.lat)) / 2 };
+      }
+      pts.push(pt);
+      prev = pt;
+    }
+    // The cars start behind the nose: drop any sample that landed ahead of it (the nose lags the estimate a little).
+    const fwd = [Math.sin(entry.cur.bearing * RAD), Math.cos(entry.cur.bearing * RAD)];
+    while (pts.length > 1 && ((pts[1].lng - pts[0].lng) * kx * fwd[0] + (pts[1].lat - pts[0].lat) * ky * fwd[1]) > -1) pts.splice(1, 1);
+    layer.seed(pts);
+    this.trailOnRails = !!feats;
   }
 
   // ---- selection ------------------------------------------------------
@@ -338,6 +381,7 @@ export class LiveMap {
     const train = this.net.trains[tid];
     if (!train) return;
     this.selected = tid;
+    this.trailOnRails = false;
     this.camName = DEFAULT_CAM;
     this.onCamera(DEFAULT_CAM);
     if (status) this.upsert(tid, status);
@@ -360,6 +404,7 @@ export class LiveMap {
     }
     const layer = await this.ensure3D();
     layer.visible = true;
+    this.seedTrail();
     this.map.setFilter('trains', ['!=', ['get', 'id'], tid]);
     this.map.setFilter('trains-label', ['!=', ['get', 'id'], tid]);
     const cam = CAMS[DEFAULT_CAM];
@@ -486,9 +531,19 @@ export class LiveMap {
     const est = motion.at(sec);
     sel.pos = est.pos;
     sel.speed = est.speed;
+    const layer = this.layer3d;
+    if (layer && layer.visible && !this.trailOnRails && this.map.getZoom() >= 12) {
+      // The rails are drawn from here on. Put the head on them in one step, so the cars never see a sideways slide.
+      const here = this.snapped(locate(this.net, this.net.trains[this.selected], est.pos));
+      sel.cur = { ...here }; sel.from = { ...here }; sel.to = { ...here }; sel.t0 = now; sel.t1 = now + 1;   // a zero-length tween would divide by zero
+      this.lastSnap = now;
+      this.seedTrail();
+    } else if (layer && layer.visible && layer.needsSeed) {
+      this.seedTrail();
+    }
     if (now - this.lastSnap >= SNAP_EVERY) {
       this.lastSnap = now;
-      const ahead = motion.at(sec + SNAP_EVERY / 1000);
+      const ahead = motion.at(sec + SNAP_EVERY / 1000, true);
       sel.raw = locate(this.net, this.net.trains[this.selected], ahead.pos);
       sel.from = { ...sel.cur };
       sel.to = this.snapped(sel.raw);

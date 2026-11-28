@@ -36,7 +36,7 @@ async function pollStatus() {
   } catch { /* keep the previous status */ }
   const info = paint();
   if (live) {
-    if (status) live.setActive({ [tid]: status });
+    if (status) { if (live.selected === tid) live.feed(tid, status); else live.setActive({ [tid]: status }); }
     maybeFly(info);
   }
 }

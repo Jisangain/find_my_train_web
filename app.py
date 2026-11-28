@@ -12,7 +12,7 @@ from flask import (Flask, Response, abort, jsonify, make_response, redirect,
                    render_template, request, url_for)
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from railway import DAY_FULL, DAY_ORDER, fmt12, fmt_duration, join_list, railway
+from railway import DAY_FULL, DAY_ORDER, bn_digits, fmt12, fmt_duration, join_list, railway
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -27,6 +27,7 @@ OFFICIAL_ETICKET = "https://eticket.railway.gov.bd"
 OFFICIAL_SITE = "https://railway.gov.bd"
 UPSTREAM = "https://findmytrain.freeddns.org"
 CACHE_TTL = 10
+TITLE_MAX = 80  # Bangla text in a title is wider than Latin, but Google only truncates, never penalises, length
 
 # Set SITE_URL (e.g. https://findmytrain.example) so canonical URLs, the sitemap
 # and structured data never depend on the host header of a preview deployment.
@@ -42,6 +43,40 @@ def absolute(path):
 
 
 # --------------------------------------------------------------------- helpers
+def route_blurb(a, b, rows):
+    """Two or three short sentences for a route page: how many trains, the fastest, the first and last."""
+    n = len(rows)
+    fastest = min(rows, key=lambda r: r["duration"])
+    first, last = rows[0], rows[-1]
+    head = f'{a["short"]} to {b["short"]} has {n} direct train{"" if n == 1 else "s"}.'
+    if n == 1:
+        r = rows[0]
+        return (f'{head} {r["train"]["label"]} leaves at {r["from"]["clock"]} and arrives at '
+                f'{r["to"]["clock"]}, a {fmt_duration(r["duration"])} journey.')
+    fast = f'{fastest["train"]["label"]} is the fastest, taking {fmt_duration(fastest["duration"])}.'
+    if fastest is first:
+        early = f'It also leaves first, at {first["from"]["clock"]}.'
+    else:
+        early = f'{first["train"]["label"]} leaves first, at {first["from"]["clock"]}.'
+    end = f'The last one is {last["train"]["label"]} at {last["from"]["clock"]}.' if last is not first else ""
+    return " ".join(x for x in (head, fast, early, end) if x)
+
+
+def train_route_note(t, rows):
+    """One sentence placing a train among the others that run between the same two stations."""
+    if len(rows) < 2:
+        return ""
+    o, d = t["origin"]["short"], t["dest"]["short"]
+    fastest = min(rows, key=lambda r: r["duration"])
+    note = f'It is one of {len(rows)} trains from {o} to {d}.'
+    if fastest["train"] is t:
+        note += " It is the fastest of them."
+    else:
+        note += f' {fastest["train"]["label"]} is the fastest ({fmt_duration(fastest["duration"])}).'
+    if rows[0]["train"] is t:
+        note += " It leaves first."
+    return note
+
 def off_text(train):
     if not train["off"]:
         return "No weekly off day is listed"
@@ -106,7 +141,7 @@ def helpers():
         "APP_URL": APP_URL, "OFFICIAL_ETICKET": OFFICIAL_ETICKET,
         "OFFICIAL_SITE": OFFICIAL_SITE, "train_path": train_path,
         "station_path": station_path, "route_path": route_path,
-        "off_text": off_text, "run_text": run_text, "fmt12": fmt12,
+        "off_text": off_text, "run_text": run_text, "fmt12": fmt12, "R_bn": bn_digits,
         "fmt_duration": fmt_duration, "DAY_ORDER": DAY_ORDER, "DAY_FULL": DAY_FULL,
         "network_url": f"/api/network.json?v={railway.data_hash}",
         "year": datetime.now(timezone.utc).year,
@@ -120,7 +155,7 @@ def station_from_text(text):
     for st in railway.stations.values():
         if not st["train_count"]:
             continue  # stations trains only run through have no page
-        names = [st["name"].lower(), st["short"].lower(), st["slug"], st["sid"].lower()]
+        names = [st["name"].lower(), st["short"].lower(), st["slug"], st["sid"].lower(), st["bn"], st["bn_short"]]
         names += [a.lower() for a in st["aka"]]
         if text in names:
             return st
@@ -137,8 +172,7 @@ def ld_station(st):
         "geo": {"@type": "GeoCoordinates", "latitude": st["lat"], "longitude": st["lon"]},
         "address": {"@type": "PostalAddress", "addressCountry": "BD"},
     }
-    if st["aka"]:
-        node["alternateName"] = st["aka"]
+    node["alternateName"] = [st["bn"], *st["aka"]]
     return node
 
 
@@ -147,7 +181,7 @@ def ld_trip(t, frm=None, to=None, standalone=True):
     to = to or t["arrive"]
     node = {
         "@type": "TrainTrip", "name": f'{t["label"]} {frm["station"]["short"]} to {to["station"]["short"]}',
-        "trainName": t["name"], "trainNumber": t["number"], "provider": ld_provider(),
+        "trainName": t["name"], "alternateName": t["bn_label"], "trainNumber": t["number"], "provider": ld_provider(),
         "departureStation": ld_station(frm["station"]),
         "arrivalStation": ld_station(to["station"]),
         "departureTime": f'{frm["time"]}:00+06:00', "arrivalTime": f'{to["time"]}:00+06:00',
@@ -249,17 +283,19 @@ def train_page(slug):
          f'This website is independent and does not sell tickets.'),
     ]
     ret = t["return"]
-    desc = (f'Track {t["label"]} live from {o["short"]} to {d["short"]}. Departs {t["depart"]["clock"]}, '
-            f'arrives {t["arrive"]["clock"]}. {off_text(t)}. Stop-by-stop timetable.')
+    route_note = train_route_note(t, railway.route_trains(o["sid"], d["sid"]))
+    desc = (f'Track {t["label"]} live from {o["short"]} to {d["short"]}, departs {t["depart"]["clock"]}, '
+            f'arrives {t["arrive"]["clock"]}. {t["bn_label"]} ট্রেনের লাইভ লোকেশন ও সময়সূচী. {off_text(t)}.')
     title = next(c for c in (
+        f'{t["label"]} Live Location & Schedule | {t["bn_label"]}',
         f'{t["label"]} Live Location & Schedule | {o["short"]} to {d["short"]}',
         f'{t["label"]} Live Location & Schedule',
-        f'{t["label"]} Live Location') if len(c) <= 68 or c.endswith("Live Location"))
+        f'{t["label"]} Live Location') if len(c) <= TITLE_MAX or c.endswith("Live Location"))
     return page(
         "train.html",
         title=title,
         description=desc, path=train_path(t), faqs=faqs, t=t, summary=summary, others=others,
-        ret=ret, active_nav="trains", og_type="article",
+        ret=ret, route_note=route_note, line_routes=railway.line_routes(t), active_nav="trains", og_type="article",
         jsonld=[ld_trip(t)],
         crumbs=[("Home", "/"), ("Trains", "/trains"), (t["label"], train_path(t))])
 
@@ -289,6 +325,7 @@ def station_page(slug):
     first, last = rows[0][1], rows[-1][1]
     aka = f' Also searched as {join_list(st["aka"][:3])}.' if st["aka"] else ""
     n = st["train_count"]
+    from_here = railway.routes_from(st)
     faqs = [
         (f'How many trains stop at {st["short"]}?',
          f'{n} Bangladesh Railway train{"" if n == 1 else "s"} call at {st["name"]}, including trains that start or end there.'),
@@ -301,11 +338,13 @@ def station_page(slug):
     jsonld = [dict(ld_station(st), **{"@context": "https://schema.org"})]
     return page(
         "station.html",
-        title=(f'{st["name"]} Railway Station: Train Schedule & Live Trains'
-               if len(st["name"]) < 22 else f'{st["name"]} Station: Train Schedule'),
-        description=(f'{n} trains stop at {st["name"]}.{aka} See departure and arrival times, off days and '
-                     f'live train locations.'),
-        path=station_path(st), st=st, rows=rows, related=related, faqs=faqs, jsonld=jsonld,
+        title=next(c for c in (
+            f'{st["name"]} Railway Station: Train Schedule | {st["bn_short"]} স্টেশন',
+            f'{st["name"]} Railway Station: Train Schedule & Live Trains',
+            f'{st["name"]} Station: Train Schedule') if len(c) <= TITLE_MAX or c.startswith(st["name"] + " Station")),
+        description=(f'{n} trains stop at {st["name"]}.{aka} {st["bn_short"]} স্টেশনের ট্রেনের সময়সূচী. '
+                     f'Departure and arrival times, off days and live train locations.'),
+        path=station_path(st), st=st, rows=rows, related=related, from_here=from_here, faqs=faqs, jsonld=jsonld,
         active_nav="stations",
         crumbs=[("Home", "/"), ("Stations", "/stations"), (st["name"], station_path(st))])
 
@@ -388,17 +427,19 @@ def route_page(slug):
     # A pair served by one train is thin on its own; keep it reachable but out of the index.
     robots = "index,follow" if n >= 2 else "noindex,follow"
     title = next(c for c in (
+        f'{a["short"]} to {b["short"]} Train Schedule | {a["bn_short"]} থেকে {b["bn_short"]} ট্রেন',
         f'{a["short"]} to {b["short"]} Train: {n} Trains, Schedule & Time Table',
         f'{a["short"]} to {b["short"]} Train Schedule & Time Table',
-        f'{a["short"]} to {b["short"]} Trains') if len(c) <= 68 or c.endswith("Trains"))
+        f'{a["short"]} to {b["short"]} Trains') if len(c) <= TITLE_MAX or c.endswith("Trains"))
     return page(
         "route.html",
         title=title,
-        description=(f'{n} train{"" if n == 1 else "s"} from {a["name"]} to {b["name"]}. First departs '
-                     f'{earliest["from"]["clock"]}, fastest {fmt_duration(fastest["duration"])} on '
-                     f'{fastest["train"]["label"]}. Times, off days and live locations.'),
+        description=(f'{a["bn_short"]} থেকে {b["bn_short"]} ট্রেনের সময়সূচী: {n} train{"" if n == 1 else "s"} from '
+                     f'{a["name"]} to {b["name"]}. First departs {earliest["from"]["clock"]}, fastest '
+                     f'{fmt_duration(fastest["duration"])} on {fastest["train"]["label"]}. Off days and live locations.'),
         path=route_path(a, b), robots=robots, a=a, b=b, rows=rows, fastest=fastest,
         earliest=earliest, latest=latest, reverse=reverse, faqs=faqs, jsonld=jsonld,
+        blurb=route_blurb(a, b, rows),
         active_nav="routes",
         crumbs=[("Home", "/"), ("Routes", "/routes"), (f'{a["short"]} to {b["short"]}', route_path(a, b))])
 
@@ -421,10 +462,10 @@ def search():
         for t in railway.trains.values():
             if ql == t["number"]:
                 return redirect(train_path(t), 302)
-            if ql in t["label"].lower():
+            if ql in t["label"].lower() or ql in t["bn_label"] or ql == bn_digits(t["number"]):
                 trains.append(t)
         for s in railway.stations.values():
-            hay = " ".join([s["name"], *s["aka"]]).lower()
+            hay = " ".join([s["name"], s["bn"], *s["aka"]]).lower()
             if s["train_count"] and ql in hay:
                 stations.append(s)
         trains.sort(key=lambda t: (not t["label"].lower().startswith(ql), t["name"], t["number"]))
@@ -463,7 +504,7 @@ def sitemap():
     urls += [(train_path(t), "0.9", "weekly") for t in railway.trains.values()]
     urls += [(station_path(s), "0.7", "weekly") for s in railway.stations.values() if s["train_count"]]
     urls += [(route_path(railway.stations[a], railway.stations[b]), "0.6", "weekly")
-             for a, b, _n in railway.popular_routes]
+             for a, b, _n in railway.strong_routes]
     xml = ['<?xml version="1.0" encoding="UTF-8"?>',
            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     for path, prio, freq in urls:
@@ -518,38 +559,22 @@ def _fetch_upstream(path):
 active_cache = {"time": 0, "data": None}
 train_cache = {}
 
-# The tracker only reports each train's latest position. Remembering the sighting before it lets the
-# browser work out a speed straight away. Memory is per process, so this is best effort.
-MIN_SAMPLE_GAP = 10  # seconds; closer samples are noise
-sightings = {}       # train id -> {"last": (timestamp, position), "prev": (timestamp, position) | None}
 
+def clean_status(status, with_plan=False):
+    """The fields the site uses. The tracker's 'unconfirmed' block is going away, so it is not passed on.
 
-def remember(train_id, status):
-    try:
-        ts, pos = int(status["timestamp"]), float(status["position"])
-    except (KeyError, TypeError, ValueError):
-        return
-    seen = sightings.get(train_id)
-    if seen is None:
-        sightings[train_id] = {"last": (ts, pos), "prev": None}
-    elif ts > seen["last"][0]:
-        if ts - seen["last"][0] >= MIN_SAMPLE_GAP or seen["prev"] is None:
-            seen["prev"] = seen["last"]
-        seen["last"] = (ts, pos)
-
-
-def clean_status(train_id, status):
-    """Only the fields the site uses; the tracker's 'unconfirmed' block is going away."""
+    speed_kmh/moving come with live trains; plan (where the train should be over the next ~10 minutes,
+    as [position, seconds after the timestamp] pairs) only comes from the single-train endpoint.
+    """
     if not isinstance(status, dict) or "position" not in status or "timestamp" not in status:
         return {}
     out = {"position": status["position"], "timestamp": status["timestamp"]}
-    for key in ("active_user", "is_live"):
-        if key in status:
+    for key in ("active_user", "is_live", "speed_kmh", "moving"):
+        if status.get(key) is not None:
             out[key] = status[key]
-    seen = sightings.get(train_id)
-    prev = seen and seen["prev"]
-    if prev and prev[0] < status["timestamp"] and status["timestamp"] - prev[0] <= 1800:
-        out["prev"] = {"timestamp": prev[0], "position": prev[1]}
+    plan = status.get("plan")
+    if with_plan and isinstance(plan, list) and len(plan) >= 2:
+        out["plan"] = plan
     return out
 
 
@@ -561,10 +586,8 @@ def api_active_trains():
     else:
         try:
             raw = _fetch_upstream("/activetrains")
-            data = {tid: {"position": v["position"], "timestamp": v["timestamp"]}
-                    for tid, v in raw.items() if isinstance(v, dict) and "position" in v and "timestamp" in v}
-            for tid, v in data.items():
-                remember(tid, v)
+            data = {tid: clean_status(v) for tid, v in raw.items()}
+            data = {tid: v for tid, v in data.items() if v}
             active_cache.update(time=now, data=data)
             stale = False
         except Exception as exc:  # network, JSON or upstream failure
@@ -588,14 +611,13 @@ def api_train(train_id):
         status = hit["status"]
     else:
         try:
-            status = _fetch_upstream(f"/current/{quote(train_id)}").get(train_id, {})
-            remember(train_id, status)
+            status = clean_status(_fetch_upstream(f"/current/{quote(train_id)}").get(train_id, {}), with_plan=True)
             train_cache[train_id] = {"time": now, "status": status}
         except Exception as exc:
             if not hit:
                 return jsonify({"error": str(exc)}), 502
             status = hit["status"]
-    resp = jsonify({"id": train_id, "status": clean_status(train_id, status), "server_time": now})
+    resp = jsonify({"id": train_id, "status": status, "server_time": now})
     resp.headers["Cache-Control"] = "public, max-age=5, s-maxage=5"
     return resp
 

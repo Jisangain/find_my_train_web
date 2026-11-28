@@ -8,6 +8,7 @@
   {{ breadcrumbs(crumbs) }}
   <header class="page-head">
     <h1>{{ st.name }} railway station</h1>
+    <p class="bn-name" lang="bn">{{ st.bn }} রেলওয়ে স্টেশন &middot; {{ st.bn_short }} স্টেশনে {{ R_bn(st.train_count) }}টি ট্রেন থামে</p>
     <p class="lede">{{ st.train_count }} train{{ '' if st.train_count == 1 else 's' }} call here, from {{ rows[0][1].clock }} to {{ rows[-1][1].clock }}.
       {% if st.aka %}Also searched as {{ st.aka[:3]|join(', ') }}.{% endif %}</p>
   </header>
@@ -37,11 +38,12 @@
       <div class="side-sticky">{{ map_box('station', 'data-station="' ~ st.slug ~ '"', 'Map of ' ~ st.name) }}</div>
     </div>
     <div class="split-b">
-      {% if related %}
+      {% set dests = from_here or related %}
+      {% if dests %}
       <section class="band tight" aria-labelledby="dest-h">
         <h2 id="dest-h">Trains from {{ st.short }} to</h2>
         <ul class="route-list">
-          {% for o, n in related %}<li><a href="{{ route_path(st, o) }}">{{ o.name }}</a><span>{{ n }} train{{ '' if n == 1 else 's' }}</span></li>{% endfor %}
+          {% for o, n in dests %}<li><a href="{{ route_path(st, o) }}">{{ o.name }}</a><span>{{ n }} train{{ '' if n == 1 else 's' }}</span></li>{% endfor %}
         </ul>
       </section>
       {% endif %}

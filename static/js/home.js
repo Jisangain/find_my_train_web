@@ -142,7 +142,7 @@ async function selectTrain(tid, { push = true } = {}) {
   refreshSelected(tid);
 }
 
-// The single-train endpoint also returns the sighting before the latest, which gives the speed straight away.
+// The single-train endpoint adds the 10-minute movement plan that the list endpoint leaves out.
 async function refreshSelected(tid) {
   try {
     const { status } = await fetchJSON(`/api/train/${tid}`);
@@ -176,6 +176,7 @@ async function poll() {
     live?.setActive(active);
     renderLiveList();
     paintDetail();
+    if (selected) refreshSelected(selected);   // the selected train also gets its movement plan
   } catch (err) {
     $('#liveHint').textContent = 'Live positions are not available right now. Retrying shortly.';
   }
