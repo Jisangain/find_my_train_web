@@ -10,10 +10,14 @@ import json
 import math
 import os
 import re
+import sqlite3
 from collections import defaultdict
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(BASE_DIR, "data.json")
+# Real rail-track geometry between neighbouring stations, the same file the Android app bundles
+# (assets/track/track.db, built from OpenStreetMap by the tracker's tools/build_track.py).
+TRACK_PATH = os.getenv("TRACK_DB_PATH", os.path.join(BASE_DIR, "track.db"))
 
 DAY_ORDER = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"]
 DAY_FULL = {
@@ -139,9 +143,11 @@ class Railway:
         self.raw = raw
         self.revision = raw.get("Revision")
         self.updated_ts = int(os.path.getmtime(path))
+        self._load_track()
         self.data_hash = hashlib.sha1(
             json.dumps(
-                [raw["sid_to_sloc"], raw.get("xsid_to_sloc", {}), raw["tid_to_stations"], raw["train_names"]],
+                [raw["sid_to_sloc"], raw.get("xsid_to_sloc", {}), raw["tid_to_stations"], raw["train_names"],
+                 self.track_meta.get("build_id", "")],
                 sort_keys=True,
             ).encode()
         ).hexdigest()[:10]
@@ -149,6 +155,30 @@ class Railway:
         self._build_stations(raw)
         self._build_trains(raw)
         self._build_indexes()
+
+    # ---- track geometry -----------------------------------------------
+    def _load_track(self, path=TRACK_PATH):
+        """Track polylines per neighbouring station pair, and each station's position snapped onto the track.
+
+        segments: {(from_sid, to_sid): encoded polyline running from_sid -> to_sid}
+        snaps:    {sid: (lat, lon)}
+        A missing or unreadable file only means routes are drawn as straight lines, as before it existed.
+        """
+        self.track_segments, self.track_snaps, self.track_meta = {}, {}, {}
+        if not os.path.exists(path):
+            return
+        try:
+            db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                self.track_segments = {(a, b): poly for a, b, poly in
+                                       db.execute("SELECT from_sid, to_sid, polyline FROM track_segment")}
+                self.track_snaps = {sid: (lat, lon) for sid, lat, lon in
+                                    db.execute("SELECT sid, lat, lng FROM station_snap")}
+                self.track_meta = dict(db.execute("SELECT key, value FROM meta"))
+            finally:
+                db.close()
+        except sqlite3.Error:
+            self.track_segments, self.track_snaps, self.track_meta = {}, {}, {}
 
     # ---- stations -----------------------------------------------------
     def _build_stations(self, raw):
@@ -418,6 +448,8 @@ class Railway:
         trains[id].r: timetable stops as [node, minuteOfDay]
         trains[id].w: the whole way as [node, position, kind] where position is the stop index (fractional,
                       distance-weighted between stops) and kind is 1 stop, 0 passes without stopping, -1 bend.
+        track.s: encoded rail polylines between neighbouring nodes, "i,j" -> polyline from i to j.
+        track.p: where each node sits when snapped onto the rails, node -> [lat, lon].
         """
         order = list(self.stations)
         idx = {sid: i for i, sid in enumerate(order)}
@@ -429,8 +461,16 @@ class Railway:
         for sid, loc in self.raw.get("xsid_to_sloc", {}).items():
             idx[sid] = len(nodes)
             nodes.append([round(loc[0], 5), round(loc[1], 5), "", None])
+        # Track pieces are keyed by node pair in the order they are stored (i,j runs i -> j); the browser
+        # reverses one when a train goes the other way.
+        track = {
+            "s": {f"{idx[a]},{idx[b]}": poly for (a, b), poly in self.track_segments.items() if a in idx and b in idx},
+            "p": {str(idx[sid]): [round(lat, 5), round(lon, 5)] for sid, (lat, lon) in self.track_snaps.items()
+                  if sid in idx},
+        }
         return {
             "v": self.data_hash,
+            "track": track,
             "stations": nodes,
             "trains": {
                 t["id"]: {

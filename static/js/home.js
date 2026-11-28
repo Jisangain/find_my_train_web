@@ -16,11 +16,37 @@ let net, live, active = {}, selected = null, detailRoot = null, livePos = null;
 const homeTitle = document.title;
 
 // ---- dock chrome -----------------------------------------------------------
-$('.dock-handle').addEventListener('click', (e) => {
-  const open = dock.dataset.state !== 'open';
-  dock.dataset.state = open ? 'open' : 'peek';
-  e.currentTarget.setAttribute('aria-expanded', String(open));
-});
+function setSheet(state) {
+  dock.dataset.state = state;
+  $('.dock-handle').setAttribute('aria-expanded', String(state === 'open'));
+}
+
+$('.dock-handle').addEventListener('click', () => setSheet(dock.dataset.state !== 'open' ? 'open' : 'peek'));
+
+// On a phone the panel is a bottom sheet: dragging its top edge up opens it and down tucks it away,
+// instead of the touch scrolling the page underneath (which would pull the sections below the map over it).
+function dragSheet(node) {
+  let startY = null, dragged = false;
+  node.addEventListener('pointerdown', (e) => { if (mobile() && e.isPrimary) { startY = e.clientY; dragged = false; } });
+  node.addEventListener('pointermove', (e) => { if (startY !== null && Math.abs(e.clientY - startY) > 10) dragged = true; });
+  const finish = (e) => {
+    if (startY === null) return;
+    const dy = e.clientY - startY;
+    startY = null;
+    if (Math.abs(dy) > 24) setSheet(dy < 0 ? 'open' : 'peek');
+  };
+  node.addEventListener('pointerup', finish);
+  node.addEventListener('pointercancel', () => { startY = null; });
+  // A drag that ends on a button must not also count as a tap on it.
+  node.addEventListener('click', (e) => { if (dragged) { e.preventDefault(); e.stopImmediatePropagation(); dragged = false; } }, true);
+}
+dragSheet($('.dock-handle'));
+
+// While a train is selected the map owns the screen: the page behind it must not scroll.
+const lockPage = (on) => {
+  document.documentElement.classList.toggle('map-locked', on);
+  if (on) window.scrollTo(0, 0);
+};
 
 const tabs = [...document.querySelectorAll('.tabs [role="tab"]')];
 tabs.forEach((tab) => tab.addEventListener('click', () => {
@@ -108,6 +134,7 @@ function buildDetail(train, tid) {
       i === 0 ? el('small', { text: 'Starts here' }) : i === train.r.length - 1 ? el('small', { text: 'Ends here' }) : null),
     el('td', { text: fmt12(mod) }), el('td', { class: 'eta' }))));
   $('[data-role="back"]', root).addEventListener('click', () => deselect());
+  dragSheet($('.detail-head', root));
   return root;
 }
 
@@ -134,7 +161,8 @@ async function selectTrain(tid, { push = true } = {}) {
   dock.dataset.view = 'detail';
   $('#dockList').hidden = true;
   hud.hidden = false;
-  dock.dataset.state = mobile() ? 'peek' : 'open';
+  setSheet(mobile() ? 'peek' : 'open');
+  lockPage(true);
   document.title = `${train.n} live location | Find My Train Bangladesh`;
   if (push) history.pushState({ train: tid }, '', `/?train=${train.s}`);
   paintDetail();
@@ -160,7 +188,8 @@ function deselect({ push = true } = {}) {
   dock.dataset.view = 'list';
   $('#dockList').hidden = false;
   hud.hidden = true;
-  dock.dataset.state = 'open';
+  setSheet('open');
+  lockPage(false);
   document.title = homeTitle;
   if (push) history.pushState({}, '', '/');
   live.deselect();

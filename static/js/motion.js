@@ -22,7 +22,7 @@ export class Motion {
   constructor(net, train) {
     this.net = net;
     this.train = train;
-    this.total = geoOf(net, train).sm.total;
+    this.total = geoOf(net, train).total;
     this.stops = train.r.map((_, i) => metersAtPos(net, train, i));   // metres at each timetable stop
     this.fix = null;      // {t, m}: seconds and metres along the route
     this.speed = null;    // m/s as reported, or measured between fixes when the backend sends none

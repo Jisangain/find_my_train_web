@@ -334,7 +334,9 @@ p { margin: 0 0 1em; }
   .stage { min-height: 0; height: calc(100svh - var(--top-h)); }
   .dock { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 58%; height: auto; border-radius: 14px 14px 0 0; border-width: 1.5px 0 0; box-shadow: none; transition: transform .28s ease; }
   .dock[data-state="peek"] { transform: translateY(calc(100% - 118px)); }
-  .dock-handle { display: grid; place-items: center; width: 100%; height: 28px; border: 0; background: transparent; cursor: pointer; flex: none; }
+  .dock-handle { display: grid; place-items: center; width: 100%; height: 28px; border: 0; background: transparent; cursor: pointer; flex: none; touch-action: none; }
+  .dock-detail .detail-head { touch-action: none; }
+  html.map-locked, html.map-locked body { overflow: hidden; overscroll-behavior: none; }
   .dock-handle span { width: 44px; height: 5px; border-radius: 3px; background: var(--line); }
   .dock-list { padding-top: 0; }
   .dock h1 { font-size: 1.45rem; margin-bottom: 10px; }

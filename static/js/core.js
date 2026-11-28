@@ -119,33 +119,123 @@ export function lerpAngle(from, to, t) {
   return (from + angleDelta(from, to) * t + 360) % 360;
 }
 
+/** Decodes a Google encoded polyline (precision 1e5) into [{lat, lng}]. */
+function decodePolyline(encoded) {
+  const out = [];
+  let i = 0, lat = 0, lng = 0;
+  while (i < encoded.length) {
+    for (let axis = 0; axis < 2; axis++) {
+      let shift = 0, result = 0, b;
+      do {
+        b = encoded.charCodeAt(i++) - 63;
+        result |= (b & 0x1f) << shift;
+        shift += 5;
+      } while (b >= 0x20 && i < encoded.length);
+      const delta = result & 1 ? ~(result >> 1) : result >> 1;
+      if (axis === 0) lat += delta; else lng += delta;
+    }
+    out.push({ lat: lat / 1e5, lng: lng / 1e5 });
+  }
+  return out;
+}
+
+/** The mapped rail between two nodes as points running a to b, or null where the map data has none. */
+function railBetween(net, a, b) {
+  const track = net.track;
+  if (!track || a === b) return null;
+  const cache = (track.cache ??= new Map());
+  const key = `${a},${b}`;
+  if (cache.has(key)) return cache.get(key);
+  let pts = null;
+  if (track.s[key] !== undefined) pts = decodePolyline(track.s[key]);
+  else if (track.s[`${b},${a}`] !== undefined) pts = decodePolyline(track.s[`${b},${a}`]).reverse();
+  if (pts && pts.length < 2) pts = null;
+  cache.set(key, pts);
+  return pts;
+}
+
+/** Where a node sits on the route: its place snapped onto the rails if known, else its own coordinates. */
+function onRoute(net, node) {
+  const snapped = net.track?.p[node];
+  return snapped ? { lat: snapped[0], lng: snapped[1] } : { lat: net.stations[node][0], lng: net.stations[node][1] };
+}
+
+/** The places a train passes, as listed: {node, pos, kind, lng, lat}, with each station's own coordinates. */
+export function marksOf(net, train) {
+  return (train.marks ??= train.w.map(([node, pos, kind]) => (
+    { node, pos, kind, lng: net.stations[node][1], lat: net.stations[node][0] })));
+}
+
 /**
- * The way a train runs, as a polyline: every stop, pass-through station and bend marker, each with its
- * stop-index position and cumulative distance in metres.
+ * The hops of a route, one per pair of neighbouring places in the list: the real rail between them where the
+ * map has it, else a straight line (rail is null). Bend markers count as places, so the line through one is
+ * straight until track.db is rebuilt from the current data.json.
+ */
+export function hopsOf(net, train) {
+  const marks = marksOf(net, train);
+  return marks.slice(1).map((to, i) => ({ from: marks[i], to, rail: railBetween(net, marks[i].node, to.node) }));
+}
+
+/** A hop as [lng, lat] pairs, for drawing. */
+export function hopLine(net, { from, to, rail }) {
+  return (rail ?? [onRoute(net, from.node), onRoute(net, to.node)]).map((q) => [q.lng, q.lat]);
+}
+
+/**
+ * The way a train runs, built the way the Android app does it (RouteGeometry in track_service.dart): the real
+ * rail between each pair of neighbouring stations where the map has it, a straight line where it does not.
+ *
+ *   pts    the route as a polyline; each point has its stop-index position {lng, lat, pos, stop, real}
+ *   cum    metres along the route at each point; total is the whole length
+ *   marks  the places the train passes (see marksOf)
+ *
+ * Within each hop the position runs evenly along the way, which is how the app turns where a phone is on the
+ * track into the position the tracker reports. Rail pieces do not always meet exactly at a station; the app
+ * counts the gap as part of the hop that follows it, and so does this.
  */
 export function geoOf(net, train) {
   if (train.geo) return train.geo;
-  const pts = train.w.map(([node, pos, kind]) => ({ lng: net.stations[node][1], lat: net.stations[node][0], pos, kind, node }));
-  const cum = [0];
-  for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + metersBetween(pts[k - 1], pts[k]));
-  train.geo = { pts, cum, total: cum[cum.length - 1] };
-  train.geo.sm = smoothed(pts);
+  const marks = marksOf(net, train);
+  const pts = [];
+
+  for (const { from, to, rail } of hopsOf(net, train)) {
+    const last = pts[pts.length - 1];
+    // With no rail the hop is a straight line to the next station, from wherever the previous hop ended.
+    const line = rail ?? (last ? [onRoute(net, to.node)] : [onRoute(net, from.node), onRoute(net, to.node)]);
+    const gap = last ? metersBetween(last, line[0]) : 0;
+    const joined = !last || gap < 0.5;   // the hop starts where the previous one ended
+    const along = [joined ? 0 : gap];
+    let run = along[0];
+    for (let k = 1; k < line.length; k++) along.push((run += metersBetween(line[k - 1], line[k])));
+    const span = to.pos - from.pos;
+    for (let k = 0; k < line.length; k++) {
+      const q = line[k];
+      const stop = (k === 0 && !last && from.kind === 1) || (k === line.length - 1 && to.kind === 1);
+      if (k === 0 && last && joined) { last.stop ||= stop; continue; }
+      pts.push({ lng: q.lng, lat: q.lat, stop, pos: from.pos + (run > 0 ? span * (along[k] / run) : 0), real: !!rail && k > 0 });
+    }
+  }
+  if (!pts.length) pts.push({ ...onRoute(net, marks[0].node), pos: 0, stop: false, real: false });
+
+  train.geo = smoothed(pts);
   return train.geo;
 }
 
-const CURVE_R = 200;   // m: radius used to round the corners of the route data
+const CURVE_R = 200;   // m: radius used to round the corners of straight-line stretches
 
 /**
- * The route with its corners rounded. The data only has a point per station or bend, so the raw line
- * turns sharply at each one; a real train takes a curve. Stops stay exactly where they are, and so do
+ * Rounds the corners of the straight-line stretches of a route. Without mapped rail the data only has a
+ * point per station or bend, so the line turns sharply at each one; a real train takes a curve. Mapped
+ * rail is left alone, since it already follows the curves. Stops stay exactly where they are, and so do
  * reversals (turns of more than about 100 degrees).
  */
 function smoothed(pts) {
   const out = [pts[0]];
   for (let i = 1; i < pts.length - 1; i++) {
     const a = pts[i - 1], v = pts[i], b = pts[i + 1];
+    if (v.stop || (v.real && b.real)) { out.push(v); continue; }
     const la = metersBetween(a, v), lb = metersBetween(v, b);
-    if (v.kind === 1 || la < 1 || lb < 1) { out.push(v); continue; }
+    if (la < 1 || lb < 1) { out.push(v); continue; }
     const kx = 111320 * Math.cos(v.lat * RAD), ky = 110574;
     const ux = ((a.lng - v.lng) * kx) / la, uy = ((a.lat - v.lat) * ky) / la;   // unit vector towards the previous point
     const wx = ((b.lng - v.lng) * kx) / lb, wy = ((b.lat - v.lat) * ky) / lb;   // and towards the next
@@ -160,7 +250,7 @@ function smoothed(pts) {
       out.push({
         lng: q * q * p1.lng + 2 * q * s * v.lng + s * s * p2.lng,
         lat: q * q * p1.lat + 2 * q * s * v.lat + s * s * p2.lat,
-        pos: p1.pos + (p2.pos - p1.pos) * s, kind: -1,
+        pos: p1.pos + (p2.pos - p1.pos) * s, stop: false, real: false,
       });
     }
   }
@@ -172,7 +262,8 @@ function smoothed(pts) {
 
 function metersBetween(a, b) {
   const kx = 111320 * Math.cos(((a.lat + b.lat) / 2) * RAD), ky = 110574;
-  return Math.hypot((b.lng - a.lng) * kx, (b.lat - a.lat) * ky);
+  const dx = (b.lng - a.lng) * kx, dy = (b.lat - a.lat) * ky;
+  return Math.sqrt(dx * dx + dy * dy);
 }
 
 /** Index k such that pts[k].pos <= p <= pts[k+1].pos (last segment for p at the very end). */
@@ -187,7 +278,7 @@ function segmentAt(pts, p) {
 
 /** Metres along the way for a stop-index position. */
 export function metersAtPos(net, train, pos) {
-  const { pts, cum } = geoOf(net, train).sm;
+  const { pts, cum } = geoOf(net, train);
   const p = Math.max(0, Math.min(pos, train.r.length - 1));
   const k = segmentAt(pts, p);
   const span = pts[k + 1].pos - pts[k].pos;
@@ -197,7 +288,7 @@ export function metersAtPos(net, train, pos) {
 
 /** Stop-index position for a distance along the way. */
 export function posAtMeters(net, train, m) {
-  const { pts, cum, total } = geoOf(net, train).sm;
+  const { pts, cum, total } = geoOf(net, train);
   const d = Math.max(0, Math.min(m, total));
   let lo = 0, hi = pts.length - 2;
   while (lo < hi) {
@@ -211,7 +302,7 @@ export function posAtMeters(net, train, m) {
 
 /** Where on the map a stop-index position is, and which way the train faces there. */
 export function locate(net, train, pos) {
-  const { pts } = geoOf(net, train).sm;
+  const { pts } = geoOf(net, train);
   const p = Math.max(0, Math.min(pos, train.r.length - 1));
   const k = segmentAt(pts, p);
   const a = pts[k], b = pts[k + 1];
@@ -227,7 +318,7 @@ export function locate(net, train, pos) {
 
 /** The route as two lines split at a position: what has been run and what is left. */
 export function splitRoute(net, train, pos) {
-  const { pts } = geoOf(net, train).sm;
+  const { pts } = geoOf(net, train);
   const here = locate(net, train, pos);
   const point = [here.lng, here.lat];
   const k = segmentAt(pts, Math.max(0, Math.min(pos, train.r.length - 1)));
@@ -236,7 +327,7 @@ export function splitRoute(net, train, pos) {
 }
 
 export function routeLine(net, train) {
-  return geoOf(net, train).sm.pts.map((q) => [q.lng, q.lat]);
+  return geoOf(net, train).pts.map((q) => [q.lng, q.lat]);
 }
 
 export function el(tag, props = {}, ...kids) {

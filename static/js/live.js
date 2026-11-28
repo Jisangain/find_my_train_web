@@ -1,7 +1,7 @@
 // Live map engine: overview with moving train icons, plus a 3D follow view for one train.
 import {
-  SHOW_MAX_AGE_MIN, angleDelta, classify, computeDelay, delayInfo, el, geoOf, lerpAngle, locate,
-  posAtMeters, routeLine, splitRoute, stationLngLat, stationName,
+  SHOW_MAX_AGE_MIN, angleDelta, classify, computeDelay, delayInfo, el, hopLine, hopsOf, lerpAngle, locate,
+  marksOf, posAtMeters, routeLine, splitRoute, stationLngLat, stationName,
 } from './core.js';
 import { Motion } from './motion.js';
 
@@ -203,14 +203,13 @@ export class LiveMap {
     const seen = new Set();
     const lines = [];
     for (const train of Object.values(this.net.trains)) {
-      const { pts } = geoOf(this.net, train);
-      for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i].node, b = pts[i + 1].node;
+      for (const hop of hopsOf(this.net, train)) {
+        const a = hop.from.node, b = hop.to.node;
         if (a === b) continue;
         const key = a < b ? `${a}-${b}` : `${b}-${a}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        lines.push([[pts[i].lng, pts[i].lat], [pts[i + 1].lng, pts[i + 1].lat]]);
+        lines.push(hopLine(this.net, hop));
       }
     }
     return lines;
@@ -471,7 +470,7 @@ export class LiveMap {
 
   /** Stations on the way where the train does not stop. */
   setPasses(train, pos) {
-    const features = geoOf(this.net, train).pts.filter((p) => p.kind === 0).map((p) => ({
+    const features = marksOf(this.net, train).filter((p) => p.kind === 0).map((p) => ({
       type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
       properties: { name: stationName(this.net, p.node).replace(/ \(.*/, ''), passed: pos >= 0 && p.pos <= pos },
     }));

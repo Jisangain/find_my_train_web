@@ -56,18 +56,19 @@ function maybeFly(info) {
 async function startMap() {
   if (mapStarted) return;
   mapStarted = true;
-  live = new LiveMap({
+  const map = new LiveMap({
     el: mapEl, net, mode: 'train', ids: [tid], padding: () => 50,
     onMotion: ({ pos }) => { livePos = pos; paint(); },
     onFollow: (on) => $('#hudFollow').setAttribute('aria-pressed', String(on)),
     onCamera: (name) => $('#hud').querySelectorAll('[data-cam]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cam === name))),
   });
   try {
-    await live.init();
+    await map.init();
   } catch (err) {
     mapEl.querySelector('.map-poster p').textContent = 'The map could not load. The timetable still works.';
     return;
   }
+  live = map;   // published only now: the status poll must not select a train before the map has its layers
   live.setStations('sel-stations', train, -1);
   live.refreshSelectionLines();
   live.fit(train.r.map((s) => [net.stations[s[0]][1], net.stations[s[0]][0]]), { duration: 0 });
