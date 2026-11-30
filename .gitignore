@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+
+# Local browser-automation logs (can contain session tokens)
+.playwright-mcp/
