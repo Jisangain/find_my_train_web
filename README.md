@@ -13,7 +13,7 @@ Live tracker and timetable site for Bangladesh Railway. Flask backend, server-re
 | `/about` | Data sources, limits and links to the official Bangladesh Railway sites |
 | `/sitemap.xml`, `/robots.txt` | Generated from `data.json` |
 
-Route pages with a single train are served but marked `noindex` and left out of the sitemap, so only pages with real comparison content are indexed.
+What is indexed is deliberately small. Route pages are indexed only between two of the major stations in `MAJOR_STATIONS` (`railway.py`) with two or more trains, and station pages only with three or more trains. Every other route and station page still works but is `noindex,follow`, is left out of the sitemap, and route pages are not linked from other pages (they stay reachable through the trip planner and search). Pairs along one line are served by the same trains, so thousands of them read as duplicates to Google. The sitemap has no `lastmod`, because there is no honest per-page date to give.
 
 ## SEO
 
@@ -29,7 +29,7 @@ In `tid_to_stations` the second field is the kind of entry: `1` is a stoppage (t
 
 **Track geometry.** Routes follow the real rail, the same way the Android app draws them. `track.db` is a copy of the app's `assets/track/track.db` (built from OpenStreetMap by the tracker's `tools/build_track.py`): the rail polyline between each pair of neighbouring stations, plus each station snapped onto the rails. `railway.py` loads it (an absent or unreadable file just means straight lines) and `network()` sends it to the browser as `track`; its build id is part of the data hash, so browsers fetch the new network after you replace the file. `geoOf()` in `static/js/core.js` joins the pieces into a train's route like `RouteGeometry` in the app's `track_service.dart`, and within each hop the stop-index position runs evenly along the track. That is how a phone turns where it is on the track into the position the tracker reports, so the train lands where the phone saw it. A pair that is not in `track.db` is a straight line, and so is every hop through a `-1` bend marker until `track.db` is rebuilt from the current `data.json`. To update, rebuild in the tracker repo and copy `track/track.db` here.
 
-`data.json` also carries Bangla station and train names (`sid_to_sname[1]`, `train_names[1]`). They appear on train, station and route pages, in titles and descriptions, in JSON-LD `alternateName`, and in search. The sitemap lists every train and station but only the strong routes (`strong_routes` in `railway.py`: 4 or more trains, or 2+ between two of the 30 busiest stations); other route pages stay reachable and indexable.
+`data.json` also carries Bangla station and train names (`sid_to_sname[1]`, `train_names[1]`). They appear on train, station and route pages, in titles and descriptions, in JSON-LD `alternateName`, and in search. The sitemap lists every train, the stations with three or more trains and the `strong_routes` (see above).
 
 ## Map
 

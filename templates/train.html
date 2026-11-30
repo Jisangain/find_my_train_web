@@ -102,7 +102,7 @@
   <section class="band" aria-labelledby="oth-h">
     <h2 id="oth-h">Other trains from {{ t.origin.short }} to {{ t.dest.short }}</h2>
     <div class="stub-grid">{% for o in others %}{{ ticket_link(o) }}{% endfor %}</div>
-    <p class="more"><a href="{{ route_path(t.origin, t.dest) }}">All trains from {{ t.origin.short }} to {{ t.dest.short }}</a></p>
+    {% if od_route %}<p class="more"><a href="{{ route_path(t.origin, t.dest) }}">All trains from {{ t.origin.short }} to {{ t.dest.short }}</a></p>{% endif %}
   </section>
   {% endif %}
 

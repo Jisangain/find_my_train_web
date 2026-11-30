@@ -198,7 +198,7 @@ def home():
     featured = railway.featured[:12]
     # Intercity hops make better headlines than short suburban ones.
     routes = [(railway.stations[a], railway.stations[b], n)
-              for a, b, n in railway.popular_routes
+              for a, b, n in railway.strong_routes
               if min(r["duration"] for r in railway.pairs[(a, b)]) >= 120][:18]
     faqs = [
         ("How can I track a train in Bangladesh live?",
@@ -295,6 +295,7 @@ def train_page(slug):
         "train.html",
         title=title,
         description=desc, path=train_path(t), faqs=faqs, t=t, summary=summary, others=others,
+        od_route=railway.is_strong_route(o["sid"], d["sid"]),
         ret=ret, route_note=route_note, line_routes=railway.line_routes(t), active_nav="trains", og_type="article",
         jsonld=[ld_trip(t)],
         crumbs=[("Home", "/"), ("Trains", "/trains"), (t["label"], train_path(t))])
@@ -321,7 +322,6 @@ def station_page(slug):
     if not st or not st["stops"]:
         abort(404)
     rows = st["stops"]
-    related = railway.related_stations(st)
     first, last = rows[0][1], rows[-1][1]
     aka = f' Also searched as {join_list(st["aka"][:3])}.' if st["aka"] else ""
     n = st["train_count"]
@@ -344,17 +344,16 @@ def station_page(slug):
             f'{st["name"]} Station: Train Schedule') if len(c) <= TITLE_MAX or c.startswith(st["name"] + " Station")),
         description=(f'{n} trains stop at {st["name"]}.{aka} {st["bn_short"]} স্টেশনের ট্রেনের সময়সূচী. '
                      f'Departure and arrival times, off days and live train locations.'),
-        path=station_path(st), st=st, rows=rows, related=related, from_here=from_here, faqs=faqs, jsonld=jsonld,
+        path=station_path(st), st=st, rows=rows, from_here=from_here, faqs=faqs, jsonld=jsonld,
+        robots="index,follow" if railway.station_indexable(st) else "noindex,follow",
         active_nav="stations",
         crumbs=[("Home", "/"), ("Stations", "/stations"), (st["name"], station_path(st))])
 
 
 @app.route("/routes")
 def routes_index():
-    popular = [(railway.stations[a], railway.stations[b], n) for a, b, n in railway.popular_routes[:120]]
-    hubs = []
-    for hub in railway.hubs[:8]:
-        hubs.append((hub, railway.related_stations(hub, 10)))
+    popular = [(railway.stations[a], railway.stations[b], n) for a, b, n in railway.strong_routes[:120]]
+    hubs = [(hub, dests[:10]) for hub in railway.hubs[:8] if (dests := railway.routes_from(hub))]
     return page(
         "routes.html",
         title="Train Routes in Bangladesh: Trains Between Any Two Stations",
@@ -424,8 +423,9 @@ def route_page(slug):
         "name": f'Trains from {a["name"]} to {b["name"]}', "url": absolute(route_path(a, b)),
         "mainEntity": {"@type": "ItemList", "numberOfItems": n, "itemListElement": items},
     }]
-    # A pair served by one train is thin on its own; keep it reachable but out of the index.
-    robots = "index,follow" if n >= 2 else "noindex,follow"
+    # Only the routes between major stations are indexed (see Railway.strong_routes); the rest stay
+    # reachable for the planner but are kept out of the index, the sitemap and the page links.
+    robots = "index,follow" if railway.is_strong_route(a["sid"], b["sid"]) else "noindex,follow"
     title = next(c for c in (
         f'{a["short"]} to {b["short"]} Train Schedule | {a["bn_short"]} থেকে {b["bn_short"]} ট্রেন',
         f'{a["short"]} to {b["short"]} Train: {n} Trains, Schedule & Time Table',
@@ -438,7 +438,8 @@ def route_page(slug):
                      f'{a["name"]} to {b["name"]}. First departs {earliest["from"]["clock"]}, fastest '
                      f'{fmt_duration(fastest["duration"])} on {fastest["train"]["label"]}. Off days and live locations.'),
         path=route_path(a, b), robots=robots, a=a, b=b, rows=rows, fastest=fastest,
-        earliest=earliest, latest=latest, reverse=reverse, faqs=faqs, jsonld=jsonld,
+        earliest=earliest, latest=latest, faqs=faqs, jsonld=jsonld,
+        reverse=reverse if railway.is_strong_route(b["sid"], a["sid"]) else None,
         blurb=route_blurb(a, b, rows),
         active_nav="routes",
         crumbs=[("Home", "/"), ("Routes", "/routes"), (f'{a["short"]} to {b["short"]}', route_path(a, b))])
@@ -498,17 +499,16 @@ def robots():
 
 @app.route("/sitemap.xml")
 def sitemap():
-    lastmod = datetime.fromtimestamp(railway.updated_ts, timezone.utc).strftime("%Y-%m-%d")
     urls = [("/", "1.0", "daily"), ("/trains", "0.9", "weekly"), ("/stations", "0.8", "weekly"),
             ("/routes", "0.8", "weekly"), ("/about", "0.3", "monthly")]
     urls += [(train_path(t), "0.9", "weekly") for t in railway.trains.values()]
-    urls += [(station_path(s), "0.7", "weekly") for s in railway.stations.values() if s["train_count"]]
+    urls += [(station_path(s), "0.7", "weekly") for s in railway.stations.values() if railway.station_indexable(s)]
     urls += [(route_path(railway.stations[a], railway.stations[b]), "0.6", "weekly")
              for a, b, _n in railway.strong_routes]
     xml = ['<?xml version="1.0" encoding="UTF-8"?>',
            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     for path, prio, freq in urls:
-        xml.append(f"<url><loc>{absolute(path)}</loc><lastmod>{lastmod}</lastmod>"
+        xml.append(f"<url><loc>{absolute(path)}</loc>"
                    f"<changefreq>{freq}</changefreq><priority>{prio}</priority></url>")
     xml.append("</urlset>")
     return Response("\n".join(xml), mimetype="application/xml",

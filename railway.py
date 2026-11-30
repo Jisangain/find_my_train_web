@@ -19,6 +19,18 @@ DATA_PATH = os.path.join(BASE_DIR, "data.json")
 # (assets/track/track.db, built from OpenStreetMap by the tracker's tools/build_track.py).
 TRACK_PATH = os.getenv("TRACK_DB_PATH", os.path.join(BASE_DIR, "track.db"))
 
+# Stations people search for by name: the divisional and district cities and the main junctions
+# (station slugs). Only routes between two of these are offered to search engines; see `strong_routes`.
+MAJOR_STATIONS = (
+    "dhaka", "biman-bandar", "chattogram", "sylhet", "rajshahi", "khulna", "mymensingh", "rangpur",
+    "cumilla", "bogura", "dinajpur", "jashore", "ishwardi", "tangail", "narayanganj", "joydebpur",
+    "bhairab-bazar", "akhaura", "laksam", "feni", "coxs-bazar", "brahmanbaria", "kulaura", "sreemangal",
+    "lalmonirhat", "panchagarh", "saidpur", "parbatipur", "santahar", "natore", "joypurhat",
+    "chapainawabganj", "kishorganj", "narsingdi", "chuadanga", "gaibandha",
+)
+# A station served by fewer trains has a one- or two-row timetable: too thin to be worth indexing.
+MIN_INDEXABLE_STATION_TRAINS = 3
+
 DAY_ORDER = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"]
 DAY_FULL = {
     "Sat": "Saturday", "Sun": "Sunday", "Mon": "Monday", "Tue": "Tuesday",
@@ -142,7 +154,6 @@ class Railway:
             raw = json.load(fh)
         self.raw = raw
         self.revision = raw.get("Revision")
-        self.updated_ts = int(os.path.getmtime(path))
         self._load_track()
         self.data_hash = hashlib.sha1(
             json.dumps(
@@ -362,18 +373,19 @@ class Railway:
         self.popular_routes = [(a, b, len(r)) for (a, b), r in ranked if len(r) >= 2]
         self.hubs = sorted(self.stations.values(), key=lambda s: -s["train_count"])
 
-        # The routes worth asking Google to index: served by at least 4 trains, or by 2+ between two
-        # of the busiest stations. The rest stay reachable and indexable but are not in the sitemap.
-        hub_ids = {s["sid"] for s in self.hubs[:30]}
-        self.strong_routes = [
-            (a, b, n) for a, b, n in self.popular_routes
-            if n >= 4 or (a in hub_ids and b in hub_ids)
-        ]
+        # The routes worth asking Google to index: two or more trains between two major stations.
+        # Pairs along one line are served by the very same trains (one set of trains appeared on
+        # up to 84 route pages that differed only in station names and times), so thousands of
+        # obscure pairs read as templated duplicates. Every other route page still works for the
+        # planner and for search, but is `noindex`, left out of the sitemap and not linked.
+        major = {self.station_by_slug[s]["sid"] for s in MAJOR_STATIONS if s in self.station_by_slug}
+        self.strong_routes = [(a, b, n) for a, b, n in self.popular_routes if a in major and b in major]
         strong_from = defaultdict(list)
         for a, b, n in self.strong_routes:
             strong_from[a].append((self.stations[b], n))
         self.strong_from = dict(strong_from)
         self._strong_set = set(self.strong_routes)
+        self._strong_pairs = {(a, b) for a, b, _n in self.strong_routes}
 
         seen, featured = set(), []
         for t in sorted(self.trains.values(), key=lambda t: (-len(t["stops"]), t["number"])):
@@ -399,6 +411,14 @@ class Railway:
     @staticmethod
     def route_slug(a, b):
         return f"{a['slug']}-to-{b['slug']}"
+
+    def is_strong_route(self, a_sid, b_sid):
+        """True for the routes that are indexed, listed in the sitemap and linked from other pages."""
+        return (a_sid, b_sid) in self._strong_pairs
+
+    @staticmethod
+    def station_indexable(st):
+        return st["train_count"] >= MIN_INDEXABLE_STATION_TRAINS
 
     def routes_from(self, st):
         """Every strong route that starts at this station: [(station, trains)], busiest first."""

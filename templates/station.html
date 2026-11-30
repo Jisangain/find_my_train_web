@@ -38,12 +38,11 @@
       <div class="side-sticky">{{ map_box('station', 'data-station="' ~ st.slug ~ '"', 'Map of ' ~ st.name) }}</div>
     </div>
     <div class="split-b">
-      {% set dests = from_here or related %}
-      {% if dests %}
+      {% if from_here %}
       <section class="band tight" aria-labelledby="dest-h">
         <h2 id="dest-h">Trains from {{ st.short }} to</h2>
         <ul class="route-list">
-          {% for o, n in dests %}<li><a href="{{ route_path(st, o) }}">{{ o.name }}</a><span>{{ n }} train{{ '' if n == 1 else 's' }}</span></li>{% endfor %}
+          {% for o, n in from_here %}<li><a href="{{ route_path(st, o) }}">{{ o.name }}</a><span>{{ n }} train{{ '' if n == 1 else 's' }}</span></li>{% endfor %}
         </ul>
       </section>
       {% endif %}
