@@ -1,16 +1,21 @@
 // Station and route pages: a map of the trains that serve the page, loaded when scrolled near.
-import { fetchJSON, loadNetwork, stationLngLat, stationName } from './core.js';
+import { fetchJSON, geoOf, loadNetwork, stationLngLat, stationName } from './core.js';
 import { LiveMap } from './live.js';
 
 const mapEl = document.getElementById('map');
 const mode = mapEl.dataset.mode;
 let net, live;
 
+// The train's way along the real rail, optionally only between two of its stops (stop indexes).
+function trainLine(id, from = 0, to = Infinity) {
+  return geoOf(net, net.trains[id]).pts.filter((p) => p.pos >= from - 1e-6 && p.pos <= to + 1e-6).map((p) => [p.lng, p.lat]);
+}
+
 function setup() {
   if (mode === 'station') {
     const idx = net.stationBySlug[mapEl.dataset.station];
     const ids = Object.keys(net.trains).filter((id) => net.trains[id].r.some((s) => s[0] === idx));
-    const lines = ids.map((id) => net.trains[id].r.map((s) => stationLngLat(net, s[0])));
+    const lines = ids.map((id) => trainLine(id));
     return { ids, lines, stations: [{ name: stationName(net, idx).replace(/ \(.*/, ''), lngLat: stationLngLat(net, idx), strong: true }],
       focus: stationLngLat(net, idx) };
   }
@@ -19,8 +24,8 @@ function setup() {
   const ids = mapEl.dataset.trains.split(',');
   const lines = ids.map((id) => {
     const r = net.trains[id].r;
-    const i = r.findIndex((s) => s[0] === a), j = r.findIndex((s) => s[0] === b);
-    return r.slice(i, j + 1).map((s) => stationLngLat(net, s[0]));
+    const i = r.findIndex((s) => s[0] === a), j = r.findIndex((s, k) => k > i && s[0] === b);
+    return trainLine(id, i, j);
   });
   const stations = [a, b].map((idx) => ({ name: stationName(net, idx).replace(/ \(.*/, ''), lngLat: stationLngLat(net, idx), strong: true }));
   return { ids, lines, stations, bounds: lines.flat() };
